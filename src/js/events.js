@@ -164,6 +164,7 @@ function getLineHandles(chart, line, chartHeight) {
 }
 
 function findLineHandleAt(chart, mouseX, mouseY, chartHeight) {
+    if (chart.linesLocked) return null;
     const radius = getLineHandleRadius(chart);
     let best = null;
     let bestDistance = Infinity;
@@ -261,7 +262,7 @@ function undoDrawingChange(chart) {
         const drawing = cloneDrawing(line);
         if (drawing) chart.lines.push(drawing);
     });
-    chart.selectedLineIndex = Math.min(previous.selectedLineIndex, chart.lines.length - 1);
+    chart.selectedLineIndex = chart.linesLocked ? -1 : Math.min(previous.selectedLineIndex, chart.lines.length - 1);
     chart.hoveredLineIndex = -1;
     chart.activeLineHandle = null;
     chart.isMovingLine = false;
@@ -469,6 +470,7 @@ function pointInRotatedLabel(mouseX, mouseY, placement) {
 }
 
 function findLineTextAt(chart, mouseX, mouseY, width, chartHeight) {
+    if (chart.linesLocked) return null;
     let best = null;
     chart.lines.forEach((line, lineIndex) => {
         const canAddText = lineIndex === chart.hoveredLineIndex;
@@ -1090,6 +1092,7 @@ export function initEvents(chart) {
         const spacing = chart.getBarSpacing();
         let minDistance = Infinity;
         let closestLineIndex = -1;
+        if (chart.linesLocked) return closestLineIndex;
 
         chart.lines.forEach((line, index) => {
             if (!line || (!line.start && !line.point1) || chart.isLineHidden(line)) return;
@@ -1192,7 +1195,7 @@ export function initEvents(chart) {
         lines.push(pastedLine);
         pushDrawingHistory(chart, before);
         chart.emitAlarmChange('create', pastedLine);
-        chart.selectedLineIndex = lines.length - 1;
+        chart.selectedLineIndex = chart.linesLocked ? -1 : lines.length - 1;
         chart.hoveredLineIndex = -1;
         chart.activeLineHandle = null;
         chart.isMovingLine = false;
@@ -1640,7 +1643,7 @@ export function initEvents(chart) {
                 lines.push(newLine);
                 pushDrawingHistory(chart, before);
                 chart.emitAlarmChange('create', newLine);
-                chart.selectedLineIndex = lines.length - 1;
+                chart.selectedLineIndex = chart.linesLocked ? -1 : lines.length - 1;
                 chart.lineStartPoint = null;
                 chart.snapPoint = null;
                 chart.isDrawingHorizontalLine = false;
@@ -1674,7 +1677,7 @@ export function initEvents(chart) {
                 const before = captureDrawingState(chart);
                 lines.push(newLine);
                 pushDrawingHistory(chart, before);
-                chart.selectedLineIndex = lines.length - 1;
+                chart.selectedLineIndex = chart.linesLocked ? -1 : lines.length - 1;
                 chart.lineStartPoint = null;
                 chart.snapPoint = null;
                 chart.isDrawingLine = false;
@@ -1851,7 +1854,7 @@ export function initEvents(chart) {
                     lines.push(newLine);
                     pushDrawingHistory(chart, before);
                     chart.emitAlarmChange('create', newLine);
-                    chart.selectedLineIndex = lines.length - 1;
+                    chart.selectedLineIndex = chart.linesLocked ? -1 : lines.length - 1;
                     chart.lineStartPoint = null;
                     chart.snapPoint = null;
                     chart.isDrawingHorizontalLine = false;
@@ -1889,7 +1892,7 @@ export function initEvents(chart) {
                         const before = captureDrawingState(chart);
                         lines.push(newLine);
                         pushDrawingHistory(chart, before);
-                        chart.selectedLineIndex = lines.length - 1;
+                        chart.selectedLineIndex = chart.linesLocked ? -1 : lines.length - 1;
                         chart.lineStartPoint = null;
                         chart.snapPoint = null;
                         chart.isDrawingLine = false;
@@ -2200,6 +2203,21 @@ export function initEvents(chart) {
         const button = e.target?.closest?.('button');
         if (chart.linesHidden && DRAWING_TOOL_IDS.includes(button?.id)) setLinesHidden(false);
     }, true);
+    const lockLinesButton = document.getElementById('tool-lock-lines');
+    const syncLockLinesButton = () => {
+        lockLinesButton?.classList.toggle('active', chart.linesLocked);
+        lockLinesButton?.setAttribute('aria-pressed', String(chart.linesLocked));
+        const label = chart.linesLocked ? 'Unlock drawings' : 'Lock drawings';
+        lockLinesButton?.setAttribute('title', label);
+        lockLinesButton?.setAttribute('aria-label', label);
+    };
+    lockLinesButton?.addEventListener('click', () => {
+        closeLineTextEditor(true);
+        chart.setLinesLocked(!chart.linesLocked);
+        syncLineToolbar(chart);
+        syncLockLinesButton();
+    });
+    syncLockLinesButton();
     chart.showHiddenLines = () => {
         if (chart.linesHidden) setLinesHidden(false);
     };

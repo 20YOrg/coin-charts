@@ -5,6 +5,15 @@ import { renderIndicators, getBollingerPoints, renderBollingerFill, renderBollin
 import { priceToY, yToPrice, formatDate, parseDateUTC, toISODate, toIntervalKey, addMonthsClamped, generateMonthTicks, parseIntervalSpec, isSubDailySpec, formatTimeOfDay, DAY_MS, AXIS_MARGIN, TIME_AXIS_HEIGHT, CANDLE_SPACING, normalizeDrawing, ALARM_STATES } from './utils.js';
 
 const DRAWINGS_STORAGE_KEY = 'coin-charts:btc-usd:drawings:v1';
+const LINES_LOCKED_STORAGE_KEY = 'coin-charts:lines-locked';
+
+function readLinesLocked() {
+    try {
+        return localStorage.getItem(LINES_LOCKED_STORAGE_KEY) === '1';
+    } catch (error) {
+        return false;
+    }
+}
 const CHART_THEMES = {
     light: {
         background: '#ffffff',
@@ -106,6 +115,11 @@ export class Chart {
         // busy chart. Display only: the lines stay in this.lines, keep saving,
         // and hidden alarms still fire.
         this.linesHidden = false;
+        // Locks every drawing at once, new ones included, so a busy chart can be
+        // panned and zoomed without grabbing a line: clicks and drags pass
+        // straight through to the chart. Each line's own `locked` is untouched,
+        // so unlocking all brings back exactly what was locked before.
+        this.linesLocked = readLinesLocked();
         this.selectedLineIndex = -1;
         this.hoveredLineIndex = -1;
         this.isMovingLine = false;
@@ -223,6 +237,22 @@ export class Chart {
     setLinesHidden(hidden) {
         this.linesHidden = !!hidden;
         if (this.linesHidden) {
+            this.selectedLineIndex = -1;
+            this.hoveredLineIndex = -1;
+            this.activeLineHandle = null;
+            this.isMovingLine = false;
+        }
+        this.render();
+    }
+
+    setLinesLocked(locked) {
+        this.linesLocked = !!locked;
+        try {
+            localStorage.setItem(LINES_LOCKED_STORAGE_KEY, this.linesLocked ? '1' : '0');
+        } catch (error) {
+            // Private windows can refuse storage; the lock still holds for this visit.
+        }
+        if (this.linesLocked) {
             this.selectedLineIndex = -1;
             this.hoveredLineIndex = -1;
             this.activeLineHandle = null;

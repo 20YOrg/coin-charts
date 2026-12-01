@@ -719,9 +719,18 @@
     display: inline;
 }
 
+#tool-lock-lines .lock-lines-shackle-closed,
+#tool-lock-lines.active .lock-lines-shackle-open {
+    display: none;
+}
+
+#tool-lock-lines.active .lock-lines-shackle-closed {
+    display: inline;
+}
+
 /* Phones: the drawing tools take a row of their own under the symbol, interval,
    scale and MA. Twelve 26px buttons with no gap fit 375px; space-between spreads
-   them, and undo/hide/reset get a little extra room as their own group. */
+   them, and undo/hide/lock/reset get a little extra room as their own group. */
 @media (max-width: 579px) {
     #tool-menu {
         order: 1;
