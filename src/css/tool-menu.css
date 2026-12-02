@@ -42,13 +42,8 @@
 }
 
 #tool-menu button.active {
-    background: color-mix(in srgb, var(--tv-blue) 12%, transparent);
+    background: var(--tv-active);
     color: var(--tv-blue);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tv-blue) 42%, transparent);
-}
-
-#tool-menu button.active:hover {
-    background: color-mix(in srgb, var(--tv-blue) 18%, transparent);
 }
 
 #tool-menu button:disabled {
@@ -129,18 +124,10 @@
     justify-content: center;
 }
 
-#line-toolbar button:hover {
-    background: var(--tv-hover);
-}
-
+#line-toolbar button:hover,
 #line-toolbar button.active {
-    background: color-mix(in srgb, var(--tv-blue) 12%, transparent);
+    background: var(--tv-hover);
     color: var(--tv-blue);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tv-blue) 42%, transparent);
-}
-
-#line-toolbar button.active:hover {
-    background: color-mix(in srgb, var(--tv-blue) 18%, transparent);
 }
 
 #line-toolbar button:disabled {
