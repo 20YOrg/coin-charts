@@ -4,7 +4,8 @@
     --tv-muted: #6a6d78;
     --tv-border: #e0e3eb;
     --tv-hover: #f0f3fa;
-    --tv-active: #e7efff;
+    --tv-active: rgba(41, 98, 255, 0.1);
+    --tv-active-hover: rgba(41, 98, 255, 0.16);
     --tv-control-bg: #ffffff;
     --tv-elevated-bg: rgba(255, 255, 255, 0.98);
     --tv-shadow: rgba(19, 23, 34, 0.14);
@@ -20,7 +21,8 @@
     --tv-muted: #8d9aad;
     --tv-border: #2b3340;
     --tv-hover: #1b2330;
-    --tv-active: #16325f;
+    --tv-active: rgba(91, 140, 255, 0.16);
+    --tv-active-hover: rgba(91, 140, 255, 0.24);
     --tv-control-bg: #151b24;
     --tv-elevated-bg: rgba(21, 27, 36, 0.98);
     --tv-shadow: rgba(0, 0, 0, 0.36);

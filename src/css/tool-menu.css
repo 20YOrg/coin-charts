@@ -41,9 +41,15 @@
     background: var(--tv-hover);
 }
 
+/* Selected reads as blue (tinted fill, blue icon); hover stays neutral grey, so
+   the two never look alike. No borders or underlines: one cue is enough. */
 #tool-menu button.active {
     background: var(--tv-active);
     color: var(--tv-blue);
+}
+
+#tool-menu button.active:hover {
+    background: var(--tv-active-hover);
 }
 
 #tool-menu button:disabled {
@@ -124,10 +130,17 @@
     justify-content: center;
 }
 
-#line-toolbar button:hover,
-#line-toolbar button.active {
+#line-toolbar button:hover {
     background: var(--tv-hover);
+}
+
+#line-toolbar button.active {
+    background: var(--tv-active);
     color: var(--tv-blue);
+}
+
+#line-toolbar button.active:hover {
+    background: var(--tv-active-hover);
 }
 
 #line-toolbar button:disabled {
@@ -576,7 +589,7 @@
 
     #line-toolbar button.active,
     #line-toolbar button.active:hover {
-        background: var(--tv-hover) !important;
+        background: var(--tv-active) !important;
         color: var(--tv-blue) !important;
     }
 
