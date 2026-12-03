@@ -73,7 +73,19 @@ export class Chart {
             onIntervalRequest: typeof options.onIntervalRequest === 'function' ? options.onIntervalRequest : undefined,
             intervals: Array.isArray(options.intervals) ? options.intervals : undefined,
             onAlarmChange: typeof options.onAlarmChange === 'function' ? options.onAlarmChange : undefined,
+            // Where this chart keeps its drawings. The default is one key shared by
+            // every chart on the origin, which is fine for the standalone BTC page
+            // but lets a host with several charts open in different tabs load one
+            // chart's lines into another. Hosts with more than one chart pass their
+            // own key per chart.
+            storageKey: typeof options.storageKey === 'string' && options.storageKey
+                ? options.storageKey
+                : DRAWINGS_STORAGE_KEY,
         };
+        // Drawings handed over directly win over storage: a host that keeps its
+        // own copy needs no round-trip through localStorage, where another tab
+        // could overwrite them before the chart reads them.
+        this.initialDrawings = Array.isArray(options.drawings) ? options.drawings : null;
         this.view = {
             offsetX: 0,
             scaleX: 1,
@@ -176,12 +188,16 @@ export class Chart {
 
     loadDrawings() {
         try {
-            const raw = localStorage.getItem(DRAWINGS_STORAGE_KEY);
-            if (!raw) {
-                this.drawingsReady = true;
-                return;
+            let saved = this.initialDrawings;
+            this.initialDrawings = null;
+            if (!saved) {
+                const raw = localStorage.getItem(this.options.storageKey);
+                if (!raw) {
+                    this.drawingsReady = true;
+                    return;
+                }
+                saved = JSON.parse(raw);
             }
-            const saved = JSON.parse(raw);
             if (!Array.isArray(saved)) {
                 this.drawingsReady = true;
                 return;
@@ -219,12 +235,18 @@ export class Chart {
         }
     }
 
+    // The drawings as they are saved: what a host mirroring them elsewhere should
+    // read, rather than reading them back out of localStorage.
+    getDrawings() {
+        this.lines.forEach(line => this.ensureDrawingTimes(line));
+        return this.lines.map(normalizeDrawing).filter(Boolean);
+    }
+
     saveDrawings() {
         if (!this.drawingsReady) return;
         try {
-            this.lines.forEach(line => this.ensureDrawingTimes(line));
-            const drawings = this.lines.map(normalizeDrawing).filter(Boolean);
-            localStorage.setItem(DRAWINGS_STORAGE_KEY, JSON.stringify(drawings));
+            const drawings = this.getDrawings();
+            localStorage.setItem(this.options.storageKey, JSON.stringify(drawings));
         } catch (error) {
             console.warn('Unable to save drawings', error);
         }
