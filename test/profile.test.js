@@ -55,3 +55,14 @@ test('a thin-row minimum merges bands into taller rows', () => {
     assert.equal(layoutPriceProfile(bins, toY, 1000, 4).length, 4);
     assert.ok(layoutPriceProfile(bins, toY, 1000, 24).length <= 2);
 });
+
+test('pale amounts merge with their rows and count toward the totals', () => {
+    const rows = layoutPriceProfile([
+        { low: 100, high: 110, below: 1, above: 0, belowLight: 4, count: 3 },
+        { low: 110, high: 120, below: 0, above: 2, aboveLight: 1, count: 2 },
+    ], toY, 1000);
+    assert.equal(rows.find(r => r.low === 100).belowLight, 4);
+    const { up, down } = cumulativeCurves(rows, toY(110));
+    assert.deepEqual(up.map(p => p.total), [3]);
+    assert.deepEqual(down.map(p => p.total), [5]);
+});

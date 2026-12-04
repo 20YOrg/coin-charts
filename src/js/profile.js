@@ -6,10 +6,14 @@ import { priceToY } from './utils.js';
 // chart.setPriceProfile():
 //
 //   {
-//     bins: [{ low, high, below, above, count }],  // price band, two amounts
+//     bins: [{ low, high, below, above, count,     // price band, two amounts
+//              belowLight, aboveLight }],        // optional: a second, lesser
+//                                                // kind of each, drawn paler
+//                                                // beyond it on the same bar
 //     refPrice: 49500,         // optional: a line, and where the cumulative
 //                              // curves start (below sums downward, above up)
 //     belowColor, aboveColor,  // bar fills; the curves use them opaque
+//     belowLightColor, aboveLightColor,  // the paler fills
 //     label: 'Liquidations',   // optional, at the top of the bars
 //     maxWidth: 0.22,          // share of the plot width the longest bar takes
 //     cumulative: true,        // draw the two running totals
@@ -54,11 +58,16 @@ export function layoutPriceProfile(bins, toY, chartHeight, minRowPx = PROFILE_MI
         }
         let row = rows.get(key);
         if (!row) {
-            row = { top: rowTop, bottom: rowBottom, below: 0, above: 0, count: 0, low: bin.low, high: bin.high, bins: [] };
+            row = {
+                top: rowTop, bottom: rowBottom, below: 0, above: 0, belowLight: 0, aboveLight: 0,
+                count: 0, low: bin.low, high: bin.high, bins: [],
+            };
             rows.set(key, row);
         }
         row.below += bin.below || 0;
         row.above += bin.above || 0;
+        row.belowLight += bin.belowLight || 0;
+        row.aboveLight += bin.aboveLight || 0;
         row.count += bin.count || 0;
         row.low = Math.min(row.low, bin.low);
         row.high = Math.max(row.high, bin.high);
@@ -74,12 +83,12 @@ export function cumulativeCurves(rows, refY) {
     const down = [];
     let sum = 0;
     for (const row of [...rows].filter(r => r.bottom <= refY + 1e-9).sort((a, b) => b.top - a.top)) {
-        sum += row.above + row.below;
+        sum += rowTotal(row);
         up.push({ y: row.top, total: sum });
     }
     sum = 0;
     for (const row of [...rows].filter(r => r.top >= refY - 1e-9).sort((a, b) => a.top - b.top)) {
-        sum += row.above + row.below;
+        sum += rowTotal(row);
         down.push({ y: row.bottom, total: sum });
     }
     return { up, down };
@@ -92,32 +101,33 @@ export function renderPriceProfile(ctx, profile, view, chartWidth, chartHeight, 
     const rows = layoutPriceProfile(profile.bins, toY, chartHeight, minRowPx);
     if (!rows.length) return null;
     const maxWidth = chartWidth * (profile.maxWidth ?? 0.22);
-    const largest = Math.max(...rows.map(r => r.below + r.above), 1e-12);
+    const largest = Math.max(...rows.map(rowTotal), 1e-12);
     const right = chartWidth;
     const belowColor = profile.belowColor || 'rgba(34, 197, 94, 0.45)';
     const aboveColor = profile.aboveColor || 'rgba(239, 68, 68, 0.45)';
+    const belowLightColor = profile.belowLightColor || 'rgba(34, 197, 94, 0.2)';
+    const aboveLightColor = profile.aboveLightColor || 'rgba(239, 68, 68, 0.2)';
 
     ctx.save();
     for (const row of rows) {
         const height = Math.max(1, row.bottom - row.top - (row.bottom - row.top > 3 ? 1 : 0));
-        const belowWidth = (row.below / largest) * maxWidth;
-        const aboveWidth = (row.above / largest) * maxWidth;
         const hovered = hoverRow && hoverRow.top === row.top && hoverRow.bottom === row.bottom;
         ctx.globalAlpha = hovered ? 1 : 0.85;
-        if (belowWidth > 0) {
-            ctx.fillStyle = belowColor;
-            ctx.fillRect(right - belowWidth, row.top, belowWidth, height);
-        }
-        if (aboveWidth > 0) {
-            ctx.fillStyle = aboveColor;
-            ctx.fillRect(right - belowWidth - aboveWidth, row.top, aboveWidth, height);
+        // Out from the axis: below, its paler part, above, its paler part.
+        let x = right;
+        for (const [amount, color] of [[row.below, belowColor], [row.belowLight, belowLightColor],
+            [row.above, aboveColor], [row.aboveLight, aboveLightColor]]) {
+            const width = (amount / largest) * maxWidth;
+            if (width <= 0) continue;
+            x -= width;
+            ctx.fillStyle = color;
+            ctx.fillRect(x, row.top, width, height);
         }
         if (hovered) {
             ctx.globalAlpha = 1;
             ctx.strokeStyle = profile.hoverColor || 'rgba(255, 255, 255, 0.7)';
             ctx.lineWidth = 1;
-            ctx.strokeRect(right - belowWidth - aboveWidth + 0.5, row.top + 0.5,
-                Math.max(1, belowWidth + aboveWidth - 1), Math.max(1, height - 1));
+            ctx.strokeRect(x + 0.5, row.top + 0.5, Math.max(1, right - x - 1), Math.max(1, height - 1));
         }
     }
     ctx.globalAlpha = 1;
@@ -169,6 +179,10 @@ export function hitPriceProfile(layout, x, y, slop = 6) {
         }
     }
     return best;
+}
+
+function rowTotal(row) {
+    return row.below + row.above + (row.belowLight || 0) + (row.aboveLight || 0);
 }
 
 function opaque(color) {
