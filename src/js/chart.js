@@ -3,6 +3,7 @@ import { initEvents, createAlarmDrawing } from './events.js';
 import { renderGrid, renderCandles, renderCrosshair, renderCrosshairAxisLabels, renderDrawingFeedback, renderLines, renderLineAxisLabels } from './rendering.js';
 import { renderIndicators, getBollingerPoints, renderBollingerFill, renderBollingerLines } from './indicators.js';
 import { renderPriceProfile, hitPriceProfile } from './profile.js';
+import { renderPriceBands, hitPriceBands } from './bands.js';
 import { priceToY, yToPrice, formatDate, parseDateUTC, toISODate, toIntervalKey, addMonthsClamped, generateMonthTicks, parseIntervalSpec, isSubDailySpec, formatTimeOfDay, DAY_MS, AXIS_MARGIN, TIME_AXIS_HEIGHT, CANDLE_SPACING, normalizeDrawing, ALARM_STATES } from './utils.js';
 
 const DRAWINGS_STORAGE_KEY = 'coin-charts:btc-usd:drawings:v1';
@@ -118,6 +119,9 @@ export class Chart {
         this.priceProfile = null;
         this.priceProfileLayout = null;
         this.priceProfileHover = null;
+        // Price bands over time (a heatmap), from the host; see bands.js.
+        this.priceBands = null;
+        this.priceBandsLayout = null;
         // Extra rows in the indicators dialog, for overlays the host draws or
         // feeds in itself: { id, label, enabled, onChange(enabled) }.
         this.indicatorToggles = [];
@@ -183,6 +187,46 @@ export class Chart {
             this.priceProfileHover = null;
         }
         this.requestRender();
+    }
+
+    setPriceBands(spec) {
+        this.priceBands = spec || null;
+        if (!spec) this.priceBandsLayout = null;
+        this.requestRender();
+    }
+
+    // The band at canvas CSS pixel (x, y), or null.
+    priceBandAt(x, y) {
+        return hitPriceBands(this.priceBandsLayout, x, y);
+    }
+
+    // The x of a moment (ms), between candles where it falls between them, so
+    // something that starts mid-candle starts mid-candle. Past either end of
+    // the series it carries on at the interval's step.
+    getXForTime(ms) {
+        const times = this.getCandleTimes();
+        const n = times.length;
+        if (!n) return NaN;
+        const spec = this.getIntervalSpec();
+        const step = spec.unit === 'M' ? spec.amount * 30.44 * 86400000 : spec.ms;
+        let index;
+        if (ms <= times[0]) {
+            index = (ms - times[0]) / step;
+        } else if (ms >= times[n - 1]) {
+            index = n - 1 + (ms - times[n - 1]) / step;
+        } else {
+            let lo = 0;
+            let hi = n - 1;
+            while (hi - lo > 1) {
+                const mid = (lo + hi) >> 1;
+                if (times[mid] <= ms) lo = mid;
+                else hi = mid;
+            }
+            const span = times[hi] - times[lo];
+            // A gap in the series (a halt) spans one slot, not the hours it lasted.
+            index = lo + (span > 0 ? Math.min(1, (ms - times[lo]) / Math.min(span, step)) : 0);
+        }
+        return index * (this.getCandleWidth() + this.getBarSpacing()) + this.view.offsetX;
     }
 
     // The profile row at canvas CSS pixel (x, y), or null.
@@ -1373,6 +1417,8 @@ export class Chart {
         this.ctx.clip();
         const bollingerPoints = getBollingerPoints(this.bollinger, this.dataManager.data, this.view, width, height, candleWidth, spacing, this.options.scaleType);
         renderBollingerFill(this.ctx, this.bollinger, bollingerPoints);
+        // Under everything else: a heatmap is the backdrop.
+        this.priceBandsLayout = renderPriceBands(this.ctx, this.priceBands, this, chartWidth, chartHeight);
         // Under the candles: the bars sit where the latest candles are drawn.
         this.priceProfileLayout = renderPriceProfile(this.ctx, this.priceProfile, this.view, chartWidth, chartHeight, this.options.scaleType, this.priceProfileHover);
         renderCandles(this.ctx, this.options, this.dataManager.data, this.view, width, height, candleWidth, spacing);
