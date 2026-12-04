@@ -81,17 +81,24 @@ export function renderPriceBands(ctx, spec, chart, chartWidth, chartHeight) {
         ctx.fillRect(p.x1, mid - height / 2, p.x2 - p.x1, height);
     }
     ctx.restore();
-    return { placed, max };
+    return { placed, max, thickness };
 }
 
-// The band under (x, y), brightest first when several overlap.
-export function hitPriceBands(layout, x, y) {
+// The band nearest (x, y) within `slop` px of its line, the brighter one on a
+// tie: the lines are a few px thick, too thin to have to land on exactly.
+export function hitPriceBands(layout, x, y, slop = 5) {
     if (!layout) return null;
     let best = null;
+    let bestGap = Infinity;
     for (const p of layout.placed) {
         if (x < p.x1 || x > p.x2) continue;
-        if (y < p.top - 1 || y > Math.max(p.bottom, p.top + 1) + 1) continue;
-        if (!best || p.band.value > best.band.value) best = p;
+        const half = Math.max(0.5, Math.min(layout.thickness ?? 3, p.bottom - p.top) / 2);
+        const gap = Math.max(0, Math.abs(y - (p.top + p.bottom) / 2) - half);
+        if (gap > slop) continue;
+        if (gap < bestGap || (gap === bestGap && p.band.value > best.band.value)) {
+            best = p;
+            bestGap = gap;
+        }
     }
     return best ? best.band : null;
 }

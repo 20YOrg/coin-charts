@@ -45,5 +45,13 @@ test('hit test covers the full bar width, nothing left of it', () => {
     const layout = { rows, right: 500, maxWidth: 100 };
     assert.equal(hitPriceProfile(layout, 450, 895), rows[0]);
     assert.equal(hitPriceProfile(layout, 390, 895), null);
-    assert.equal(hitPriceProfile(layout, 450, 905), null);
+    // Just off a row still finds it; well off it doesn't.
+    assert.equal(hitPriceProfile(layout, 450, 905), rows[0]);
+    assert.equal(hitPriceProfile(layout, 450, 910), null);
+});
+
+test('a thin-row minimum merges bands into taller rows', () => {
+    const bins = [100, 110, 120, 130].map(low => ({ low, high: low + 10, below: 1, above: 0, count: 1 }));
+    assert.equal(layoutPriceProfile(bins, toY, 1000, 4).length, 4);
+    assert.ok(layoutPriceProfile(bins, toY, 1000, 24).length <= 2);
 });

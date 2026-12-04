@@ -42,3 +42,9 @@ test('hit test prefers the larger of overlapping bands', () => {
     assert.equal(hitPriceBands({ placed }, 50, 893).value, 9);
     assert.equal(hitPriceBands({ placed }, 150, 893), null);
 });
+
+test('hit test takes the nearest line within a few px', () => {
+    const placed = layoutPriceBands([{ start: 0, end: 100000, low: 100, high: 110, value: 1 }], toX, toY, 0, 800, 1000);
+    assert.equal(hitPriceBands({ placed }, 50, 900).value, 1);
+    assert.equal(hitPriceBands({ placed }, 50, 910), null);
+});

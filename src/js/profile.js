@@ -13,6 +13,7 @@ import { priceToY } from './utils.js';
 //     label: 'Liquidations',   // optional, at the top of the bars
 //     maxWidth: 0.22,          // share of the plot width the longest bar takes
 //     cumulative: true,        // draw the two running totals
+//     minRowPx: 4,             // thinnest row on screen; thinner bands merge
 //   }
 //
 // `below` and `above` are named for where they usually sit against refPrice,
@@ -87,7 +88,8 @@ export function cumulativeCurves(rows, refY) {
 export function renderPriceProfile(ctx, profile, view, chartWidth, chartHeight, scaleType, hoverRow = null) {
     if (!profile || !profile.bins?.length) return null;
     const toY = price => priceToY(price, chartHeight, view, scaleType);
-    const rows = layoutPriceProfile(profile.bins, toY, chartHeight);
+    const minRowPx = profile.minRowPx ?? PROFILE_MIN_ROW_PX;
+    const rows = layoutPriceProfile(profile.bins, toY, chartHeight, minRowPx);
     if (!rows.length) return null;
     const maxWidth = chartWidth * (profile.maxWidth ?? 0.22);
     const largest = Math.max(...rows.map(r => r.below + r.above), 1e-12);
@@ -145,15 +147,28 @@ export function renderPriceProfile(ctx, profile, view, chartWidth, chartHeight, 
         ctx.fillText(profile.label, right - 6, 6);
     }
     ctx.restore();
-    return { rows, right, maxWidth, largest };
+    return { rows, right, maxWidth, largest, minRowPx };
 }
 
 // The row under (x, y), or null: anywhere across the bars' full width counts,
-// not only on a bar, so a short bar is as easy to point at as a long one.
-export function hitPriceProfile(layout, x, y) {
+// not only on a bar, so a short bar is as easy to point at as a long one. A
+// pointer in a gap between rows takes the nearest within `slop` px, so thin
+// rows don't need pixel aim (a finger has none).
+export function hitPriceProfile(layout, x, y, slop = 6) {
     if (!layout) return null;
     if (x < layout.right - layout.maxWidth || x > layout.right) return null;
-    return layout.rows.find(r => y >= r.top && y < r.bottom) || null;
+    const inside = layout.rows.find(r => y >= r.top && y < r.bottom);
+    if (inside) return inside;
+    let best = null;
+    let bestGap = slop;
+    for (const r of layout.rows) {
+        const gap = y < r.top ? r.top - y : y - r.bottom;
+        if (gap <= bestGap) {
+            best = r;
+            bestGap = gap;
+        }
+    }
+    return best;
 }
 
 function opaque(color) {
