@@ -23,6 +23,8 @@ export function openMAModal(chart) {
     document.getElementById('bb-mult').value = chart.bollinger.mult;
     document.getElementById('bb-color').value = chart.bollinger.color;
 
+    renderIndicatorToggles(chart);
+
     modal.style.display = 'block';
     overlay.style.display = 'block';
     window.currentChart = chart;
@@ -72,6 +74,49 @@ export function saveMAModal(chart) {
         color: document.getElementById('bb-color').value,
     };
 
+    (chart.indicatorToggles || []).forEach(toggle => {
+        const box = document.getElementById(toggleInputId(toggle));
+        if (!box) return;
+        const enabled = box.checked;
+        if (enabled !== !!toggle.enabled) {
+            toggle.enabled = enabled;
+            toggle.onChange?.(enabled);
+        }
+    });
+
     closeMAModal();
     chart.render();
+}
+
+const toggleInputId = toggle => `indicator-toggle-${toggle.id}`;
+
+// The host's own overlays (chart.addIndicatorToggle), one row each under the
+// built-in ones: a checkbox and a name, applied on Save like the rest.
+function renderIndicatorToggles(chart) {
+    const list = document.querySelector('#ma-modal .ma-list');
+    if (!list) return;
+    list.querySelectorAll('.ma-config-toggle').forEach(row => row.remove());
+    (chart.indicatorToggles || []).forEach(toggle => {
+        const row = document.createElement('div');
+        row.className = 'ma-config ma-config-toggle';
+        const label = document.createElement('label');
+        label.className = 'ma-enabled';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.id = toggleInputId(toggle);
+        box.checked = !!toggle.enabled;
+        label.append(box, document.createElement('span'));
+        const name = document.createElement('label');
+        name.className = 'ma-name';
+        name.htmlFor = box.id;
+        name.textContent = toggle.label;
+        row.append(label, name);
+        if (toggle.description) {
+            const note = document.createElement('div');
+            note.className = 'ma-toggle-note';
+            note.textContent = toggle.description;
+            row.append(note);
+        }
+        list.append(row);
+    });
 }

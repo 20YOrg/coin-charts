@@ -2,6 +2,7 @@ import { DataManager } from './data-manager.js';
 import { initEvents, createAlarmDrawing } from './events.js';
 import { renderGrid, renderCandles, renderCrosshair, renderCrosshairAxisLabels, renderDrawingFeedback, renderLines, renderLineAxisLabels } from './rendering.js';
 import { renderIndicators, getBollingerPoints, renderBollingerFill, renderBollingerLines } from './indicators.js';
+import { renderPriceProfile, hitPriceProfile } from './profile.js';
 import { priceToY, yToPrice, formatDate, parseDateUTC, toISODate, toIntervalKey, addMonthsClamped, generateMonthTicks, parseIntervalSpec, isSubDailySpec, formatTimeOfDay, DAY_MS, AXIS_MARGIN, TIME_AXIS_HEIGHT, CANDLE_SPACING, normalizeDrawing, ALARM_STATES } from './utils.js';
 
 const DRAWINGS_STORAGE_KEY = 'coin-charts:btc-usd:drawings:v1';
@@ -113,6 +114,13 @@ export class Chart {
         ];
         // Kept out of movingAverages: downstream code reads that array and relies on its length.
         this.bollinger = { enabled: false, period: 20, mult: 2, color: '#8E5CF7' };
+        // Bars against the price axis, from data the host hands in; see profile.js.
+        this.priceProfile = null;
+        this.priceProfileLayout = null;
+        this.priceProfileHover = null;
+        // Extra rows in the indicators dialog, for overlays the host draws or
+        // feeds in itself: { id, label, enabled, onChange(enabled) }.
+        this.indicatorToggles = [];
         this.isDrawingLine = false;
         this.isDrawingInfiniteLine = false;
         this.isDrawingHorizontalLine = false;
@@ -166,6 +174,32 @@ export class Chart {
         this.scrollToLatest();
         this.render();
         return this.dataManager.data.length > 0;
+    }
+
+    setPriceProfile(profile) {
+        this.priceProfile = profile || null;
+        if (!profile) {
+            this.priceProfileLayout = null;
+            this.priceProfileHover = null;
+        }
+        this.requestRender();
+    }
+
+    // The profile row at canvas CSS pixel (x, y), or null.
+    priceProfileAt(x, y) {
+        return hitPriceProfile(this.priceProfileLayout, x, y);
+    }
+
+    setPriceProfileHover(row) {
+        const same = (a, b) => (a && b) ? a.top === b.top && a.bottom === b.bottom : a === b;
+        if (same(row, this.priceProfileHover)) return;
+        this.priceProfileHover = row || null;
+        this.requestRender();
+    }
+
+    // Add (or replace, by id) a row in the indicators dialog.
+    addIndicatorToggle(toggle) {
+        this.indicatorToggles = this.indicatorToggles.filter(t => t.id !== toggle.id).concat(toggle);
     }
 
     setTheme(themeName) {
@@ -1339,6 +1373,8 @@ export class Chart {
         this.ctx.clip();
         const bollingerPoints = getBollingerPoints(this.bollinger, this.dataManager.data, this.view, width, height, candleWidth, spacing, this.options.scaleType);
         renderBollingerFill(this.ctx, this.bollinger, bollingerPoints);
+        // Under the candles: the bars sit where the latest candles are drawn.
+        this.priceProfileLayout = renderPriceProfile(this.ctx, this.priceProfile, this.view, chartWidth, chartHeight, this.options.scaleType, this.priceProfileHover);
         renderCandles(this.ctx, this.options, this.dataManager.data, this.view, width, height, candleWidth, spacing);
         renderBollingerLines(this.ctx, this.bollinger, bollingerPoints);
         renderIndicators(this.ctx, this.movingAverages, this.dataManager.data, this.view, width, height, candleWidth, spacing, this.options.scaleType);
