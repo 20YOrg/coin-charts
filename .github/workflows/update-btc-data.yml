@@ -2,8 +2,15 @@ name: Update BTC data
 
 on:
   schedule:
+    # GitHub often starts scheduled runs hours late, and sometimes skips one.
+    # A second daily run catches up when the first is late or missing.
     - cron: "20 8 * * *"
+    - cron: "20 20 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: update-btc-data
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -11,6 +18,7 @@ permissions:
 jobs:
   update-btc-data:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,6 +44,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add src/data/btc-usd.js
           git commit -m "Update BTC-USD data"
+          git pull --rebase
           git push
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
@@ -45,25 +54,32 @@ jobs:
           DEPLOY_URL: ${{ secrets.COOLIFY_DEPLOY_WEBHOOK }}
           API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
         run: |
-          # The Coolify server is sometimes unreachable from GitHub runners.
-          # Retry for a few minutes; if it still can't connect, warn instead
-          # of failing (the data commit already landed). HTTP errors still fail.
-          curl_exit=0
-          code=$(curl -sS \
-            -X POST \
-            --connect-timeout 10 \
-            --max-time 30 \
-            --retry 8 \
-            --retry-delay 20 \
-            --retry-connrefused \
-            -o /tmp/deploy-body.txt \
-            -w '%{http_code}' \
-            -H "Authorization: Bearer $API_TOKEN" \
-            "$DEPLOY_URL") || curl_exit=$?
+          # Since 2026-12-13 the Coolify server sometimes can't be reached
+          # from GitHub runners for a few minutes. Keep trying for ~15 minutes
+          # (no connection or 5xx = try again). If it never answers, fail the
+          # run so GitHub emails about it.
+          attempts=10
+          for attempt in $(seq 1 "$attempts"); do
+            curl_exit=0
+            code=$(curl -sS \
+              -X POST \
+              --connect-timeout 15 \
+              --max-time 60 \
+              -o /tmp/deploy-body.txt \
+              -w '%{http_code}' \
+              -H "Authorization: Bearer $API_TOKEN" \
+              "$DEPLOY_URL") || curl_exit=$?
+
+            if [ "$code" != "000" ] && [ "$code" -lt 500 ]; then
+              break
+            fi
+            echo "Attempt $attempt/$attempts: no usable answer (HTTP $code, curl exit $curl_exit)"
+            if [ "$attempt" -lt "$attempts" ]; then sleep 90; fi
+          done
 
           if [ "$code" = "000" ]; then
-            echo "::warning title=Coolify unreachable::Could not connect to Coolify after retries (curl exit $curl_exit). Data was committed; Coolify was not redeployed this run."
-            exit 0
+            echo "::error title=Coolify unreachable::Could not connect to Coolify after $attempts attempts over ~15 minutes. Data was committed, but the Coolify site was not redeployed."
+            exit 1
           fi
 
           echo "Coolify responded with HTTP $code"
