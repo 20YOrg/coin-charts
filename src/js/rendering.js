@@ -1,4 +1,4 @@
-import { priceToY, yToPrice, formatDate, toIntervalKey, parseDateUTC, formatDuration, getLinePoints, getDrawingPointX, AXIS_MARGIN, TIME_AXIS_HEIGHT, CANDLE_SPACING } from './utils.js';
+import { priceToY, yToPrice, formatDate, toIntervalKey, parseDateUTC, formatDuration, getLinePoints, getDrawingPointX, SHAPE_TYPES, AXIS_MARGIN, TIME_AXIS_HEIGHT, CANDLE_SPACING } from './utils.js';
 
 // Amber, not red/green: those already mean candle up/down, and reusing them makes
 // the chart harder to read. Colour says "this is an alarm"; the arrow says which way.
@@ -319,6 +319,84 @@ function renderMeasure(ctx, line, isSelected, chart, chartWidth, chartHeight, sl
         [point1, point2].forEach((point) => {
             const x = getDrawingPointX(chart, point) * slotWidth + chart.view.offsetX;
             const y = priceToY(point.y, chartHeight, chart.view, chart.options.scaleType);
+            ctx.beginPath();
+            ctx.arc(x, y, 5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+        });
+    }
+    ctx.restore();
+}
+
+// The four corners of a shape on screen. point1 and point2 are opposite corners;
+// the other two take their date from one and their price from the other.
+export function getShapeCorners(chart, line, chartHeight, slotWidth) {
+    const { point1, point2 } = line;
+    if (!point1 || !point2) return null;
+    const x1 = getDrawingPointX(chart, point1) * slotWidth + chart.view.offsetX;
+    const x2 = getDrawingPointX(chart, point2) * slotWidth + chart.view.offsetX;
+    const y1 = priceToY(point1.y, chartHeight, chart.view, chart.options.scaleType);
+    const y2 = priceToY(point2.y, chartHeight, chart.view, chart.options.scaleType);
+    if (![x1, x2, y1, y2].every(Number.isFinite)) return null;
+    return { x1, y1, x2, y2 };
+}
+
+function renderShape(ctx, line, isSelected, chart, chartHeight, slotWidth) {
+    const corners = getShapeCorners(chart, line, chartHeight, slotWidth);
+    if (!corners) return;
+    const { x1, y1, x2, y2 } = corners;
+    const left = Math.min(x1, x2);
+    const top = Math.min(y1, y2);
+    const width = Math.abs(x2 - x1);
+    const height = Math.abs(y2 - y1);
+    const index = chart.lines.indexOf(line);
+    const isHovered = index >= 0 && index === chart.hoveredLineIndex;
+    const isDragging = isSelected && index >= 0 && (chart.isMovingLine || chart.activeLineHandle);
+    const isTouchPulse = isSelected && index >= 0 && chart.touchDragFeedbackUntil && performance.now() < chart.touchDragFeedbackUntil;
+    const color = line.color || '#2962ff';
+    const lineWidth = line.width || 2;
+
+    ctx.save();
+    ctx.beginPath();
+    if (line.type === 'ellipse') {
+        ctx.ellipse(left + width / 2, top + height / 2, Math.max(0.5, width / 2), Math.max(0.5, height / 2), 0, 0, Math.PI * 2);
+    } else {
+        ctx.rect(Math.round(left) + 0.5, Math.round(top) + 0.5, Math.round(width), Math.round(height));
+    }
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.14;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    if (isSelected || isHovered || isTouchPulse) {
+        strokeInteractionHalo(ctx, (isDragging || isTouchPulse) ? 'rgba(41, 98, 255, 0.24)' : 'rgba(41, 98, 255, 0.13)', lineWidth, isDragging || isTouchPulse);
+    }
+    applyLineStyle(ctx, line);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Text sits in the middle of the shape (events.js places its hit box there too).
+    const showText = index >= 0 && (line.text || index === chart.hoveredLineIndex || index === chart.editingLineTextIndex);
+    if (showText) {
+        const label = line.text || (index === chart.editingLineTextIndex ? '' : '+ Add text');
+        const textSize = line.textSize || 12;
+        ctx.save();
+        // Drawn at the same lift as line text, which drawEditingCaret assumes.
+        const lift = Math.max(8, textSize * 0.65);
+        ctx.translate(left + width / 2 + (line.textOffsetX || 0), top + height / 2 + textSize / 2 + lift + (line.textOffsetY || 0));
+        ctx.fillStyle = line.text ? (line.textColor || chart.options.axisColor) : '#6fcad7';
+        ctx.font = `${line.textBold ? '700' : '400'} ${textSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(label, 0, -lift);
+        if (index === chart.editingLineTextIndex) drawEditingCaret(ctx, line.text || '', textSize);
+        ctx.restore();
+    }
+
+    if (isSelected) {
+        ctx.fillStyle = chart.options.handleFill;
+        ctx.strokeStyle = chart.options.handleStroke;
+        ctx.lineWidth = 2;
+        [[x1, y1], [x2, y2], [x1, y2], [x2, y1]].forEach(([x, y]) => {
             ctx.beginPath();
             ctx.arc(x, y, 5, 0, Math.PI * 2);
             ctx.fill();
@@ -674,6 +752,10 @@ export function renderLines(ctx, lines, selectedLineIndex, chart, width, height,
                 renderMeasure(ctx, line, isSelected, chart, chartWidth, chartHeight, slotWidth);
                 return;
             }
+            if (SHAPE_TYPES.includes(line.type)) {
+                renderShape(ctx, line, isSelected, chart, chartHeight, slotWidth);
+                return;
+            }
             if (line.type === 'horizontal' || line.type === 'vertical') {
                 renderAxisLine(ctx, line, isSelected, chart, chartWidth, chartHeight, slotWidth);
                 return;
@@ -796,7 +878,7 @@ function previewAlarm(chart) {
 }
 
 export function renderDrawingFeedback(ctx, chart, width, height, candleWidth, spacing) {
-    if (!chart.snapPoint || (!chart.isDrawingLine && !chart.isDrawingInfiniteLine && !chart.isDrawingHorizontalLine && !chart.isDrawingVerticalLine && !chart.isDrawingFibonacci && !chart.isDrawingMeasure && !chart.isDrawingAlarm)) return;
+    if (!chart.snapPoint || (!chart.isDrawingLine && !chart.isDrawingInfiniteLine && !chart.isDrawingHorizontalLine && !chart.isDrawingVerticalLine && !chart.isDrawingFibonacci && !chart.isDrawingMeasure && !chart.drawingShape && !chart.isDrawingAlarm)) return;
 
     const chartHeight = height - TIME_AXIS_HEIGHT;
     const chartWidth = width - AXIS_MARGIN;
@@ -816,6 +898,15 @@ export function renderDrawingFeedback(ctx, chart, width, height, candleWidth, sp
             ? {
                 type: 'fibonacci',
                 scaleType: chart.options.scaleType,
+                point1: chart.lineStartPoint,
+                point2: { ...chart.snapPoint },
+            }
+            : chart.drawingShape
+            ? {
+                type: chart.drawingShape,
+                scaleType: chart.options.scaleType,
+                color: '#2962ff',
+                width: 2,
                 point1: chart.lineStartPoint,
                 point2: { ...chart.snapPoint },
             }
@@ -843,9 +934,11 @@ export function renderDrawingFeedback(ctx, chart, width, height, candleWidth, sp
             renderFibonacci(ctx, previewLine, true, chart, chartWidth, chartHeight, slotWidth);
         } else if (chart.isDrawingMeasure) {
             renderMeasure(ctx, previewLine, true, chart, chartWidth, chartHeight, slotWidth);
+        } else if (chart.drawingShape) {
+            renderShape(ctx, previewLine, false, chart, chartHeight, slotWidth);
         }
 
-        const points = (chart.isDrawingFibonacci || chart.isDrawingMeasure) ? [] : getLinePoints(chart, previewLine, width, chartHeight, candleWidth, spacing, 64);
+        const points = (chart.isDrawingFibonacci || chart.isDrawingMeasure || chart.drawingShape) ? [] : getLinePoints(chart, previewLine, width, chartHeight, candleWidth, spacing, 64);
         if (points.length >= 2) {
             ctx.setLineDash([4, 4]);
             ctx.beginPath();

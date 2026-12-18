@@ -1,5 +1,6 @@
 import { openMAModal } from './modal.js';
-import { getLinePoints, getDrawingPointX, distanceToLineSegment, priceToY, yToPrice, toIntervalKey, parseIntervalSpec, isSubDailySpec, AXIS_MARGIN, TIME_AXIS_HEIGHT, normalizeDrawing, createAlarmId, ALARM_DIRECTIONS, ALARM_STATES } from './utils.js';
+import { getShapeCorners } from './rendering.js';
+import { getLinePoints, getDrawingPointX, distanceToLineSegment, priceToY, yToPrice, toIntervalKey, parseIntervalSpec, isSubDailySpec, AXIS_MARGIN, TIME_AXIS_HEIGHT, normalizeDrawing, SHAPE_TYPES, createAlarmId, ALARM_DIRECTIONS, ALARM_STATES } from './utils.js';
 
 const ALARM_LINE_COLOR = '#f59e0b';
 
@@ -133,8 +134,44 @@ function getSnappedDrawingPoint(chart, mouseX, mouseY, chartHeight) {
     return { x, y: price, time: date ? toIntervalKey(date, chart.getIntervalSpec()) : undefined, source };
 }
 
+// A shape stores two opposite corners. The other two are handles as well: each
+// takes its date from one stored point and its price from the other.
+const SHAPE_CROSS_CORNERS = {
+    corner12: ['point1', 'point2'],
+    corner21: ['point2', 'point1'],
+};
+
+// Moves one handle of a drawing to `point`. Returns false if the line has no such handle.
+function setDrawingHandlePoint(line, key, point) {
+    const cross = SHAPE_CROSS_CORNERS[key];
+    if (cross) {
+        const [xKey, yKey] = cross;
+        if (!line[xKey] || !line[yKey]) return false;
+        line[xKey] = { ...line[xKey], x: point.x };
+        if (point.time) line[xKey].time = point.time;
+        else delete line[xKey].time;
+        line[yKey] = { ...line[yKey], y: point.y };
+        return true;
+    }
+    if (!line[key]) return false;
+    line[key] = { x: point.x, y: point.y };
+    if (point.time) line[key].time = point.time;
+    return true;
+}
+
 function getLineHandles(chart, line, chartHeight) {
     const slotWidth = chart.getSlotWidth();
+    if (SHAPE_TYPES.includes(line.type)) {
+        const corners = getShapeCorners(chart, line, chartHeight, slotWidth);
+        if (!corners) return [];
+        const { x1, y1, x2, y2 } = corners;
+        return [
+            { key: 'point1', x: x1, y: y1 },
+            { key: 'point2', x: x2, y: y2 },
+            { key: 'corner12', x: x1, y: y2 },
+            { key: 'corner21', x: x2, y: y1 },
+        ];
+    }
     const handles = (line.type === 'fibonacci' || line.type === 'measure')
         ? [
             { key: 'point1', point: line.point1 },
@@ -410,6 +447,18 @@ function getLineTextPlacement(chart, line, width, chartHeight, text = '') {
     if (line.type === 'fibonacci' || line.type === 'measure') return null;
     const label = text || line.text || '+ Add text';
     const textSize = line.textSize || 12;
+
+    if (SHAPE_TYPES.includes(line.type)) {
+        const corners = getShapeCorners(chart, line, chartHeight, chart.getSlotWidth());
+        if (!corners) return null;
+        return {
+            x: (corners.x1 + corners.x2) / 2 + (line.textOffsetX || 0),
+            y: (corners.y1 + corners.y2) / 2 + textSize / 2 + (line.textOffsetY || 0),
+            angle: 0,
+            width: Math.max(56, label.length * textSize * 0.58),
+            height: textSize + 6,
+        };
+    }
 
     if (line.type === 'horizontal') {
         const y = priceToY(line.point1.y, chartHeight, chart.view, chart.options.scaleType);
@@ -1016,7 +1065,7 @@ export function initEvents(chart) {
     }
 
     function isDrawingAnyTool() {
-        return chart.isDrawingLine || chart.isDrawingInfiniteLine || chart.isDrawingHorizontalLine || chart.isDrawingVerticalLine || chart.isDrawingFibonacci || chart.isDrawingMeasure || chart.isDrawingAlarm;
+        return chart.isDrawingLine || chart.isDrawingInfiniteLine || chart.isDrawingHorizontalLine || chart.isDrawingVerticalLine || chart.isDrawingFibonacci || chart.isDrawingMeasure || chart.drawingShape || chart.isDrawingAlarm;
     }
 
     function deactivateDrawingButtons() {
@@ -1026,6 +1075,8 @@ export function initEvents(chart) {
         document.getElementById('tool-vertical-line')?.classList.remove('active');
         document.getElementById('tool-fibonacci')?.classList.remove('active');
         document.getElementById('tool-measure')?.classList.remove('active');
+        document.getElementById('tool-rectangle')?.classList.remove('active');
+        document.getElementById('tool-ellipse')?.classList.remove('active');
         document.getElementById('tool-alarm')?.classList.remove('active');
     }
 
@@ -1087,6 +1138,32 @@ export function initEvents(chart) {
         return Math.min(edgeDistance, distanceToLineSegment(mouseX, mouseY, x1, y1, x2, y2));
     }
 
+    // Inside a shape counts as on it, as with the measure box: shapes are filled,
+    // so that is where they are picked up and dragged from.
+    function getShapeHit(chart, line, mouseX, mouseY, chartHeight) {
+        const corners = getShapeCorners(chart, line, chartHeight, chart.getSlotWidth());
+        if (!corners) return Infinity;
+        const { x1, y1, x2, y2 } = corners;
+        if (line.type === 'ellipse') {
+            const rx = Math.max(0.5, Math.abs(x2 - x1) / 2);
+            const ry = Math.max(0.5, Math.abs(y2 - y1) / 2);
+            const dx = mouseX - (x1 + x2) / 2;
+            const dy = mouseY - (y1 + y2) / 2;
+            const scaled = Math.hypot(dx / rx, dy / ry);
+            if (scaled <= 1) return 0;
+            // Distance to the edge along the ray from the centre: close enough
+            // for picking, exact for a circle.
+            return Math.hypot(dx, dy) * (1 - 1 / scaled);
+        }
+        const left = Math.min(x1, x2);
+        const right = Math.max(x1, x2);
+        const top = Math.min(y1, y2);
+        const bottom = Math.max(y1, y2);
+        const outsideX = Math.max(left - mouseX, 0, mouseX - right);
+        const outsideY = Math.max(top - mouseY, 0, mouseY - bottom);
+        return Math.hypot(outsideX, outsideY);
+    }
+
     function findDrawingAt(mouseX, mouseY, width, chartHeight, hitRadius = getLineHitRadius(chart)) {
         const candleWidth = chart.getCandleWidth();
         const spacing = chart.getBarSpacing();
@@ -1101,6 +1178,8 @@ export function initEvents(chart) {
                 distance = getFibonacciHit(chart, line, mouseX, mouseY, width, chartHeight);
             } else if (line.type === 'measure') {
                 distance = getMeasureHit(chart, line, mouseX, mouseY, chartHeight);
+            } else if (SHAPE_TYPES.includes(line.type)) {
+                distance = getShapeHit(chart, line, mouseX, mouseY, chartHeight);
             } else if (line.type === 'horizontal' || line.type === 'vertical') {
                 distance = getAxisLineHit(chart, line, mouseX, mouseY, width, chartHeight);
             } else {
@@ -1309,15 +1388,14 @@ export function initEvents(chart) {
 
     function moveActiveDrawingHandle(mouseX, mouseY, chartHeight) {
         const line = lines[chart.selectedLineIndex];
-        if (!line || line.locked || !chart.activeLineHandle || !line[chart.activeLineHandle]) return;
+        if (!line || line.locked || !chart.activeLineHandle) return;
 
         const width = canvas.offsetWidth;
         const clampedX = Math.max(0, Math.min(width - AXIS_MARGIN, mouseX));
         const clampedY = Math.max(0, Math.min(chartHeight, mouseY));
         const point = getSnappedDrawingPoint(chart, clampedX, clampedY, chartHeight);
 
-        line[chart.activeLineHandle] = { x: point.x, y: point.y };
-        if (point.time) line[chart.activeLineHandle].time = point.time;
+        if (!setDrawingHandlePoint(line, chart.activeLineHandle, point)) return;
         chart.snapPoint = point;
         markDrawingDragChanged(chart);
     }
@@ -1371,7 +1449,7 @@ export function initEvents(chart) {
             line.point1.x = getDrawingPointX(chart, line.point1) + dx;
             delete line.point1.time;
             markDrawingDragChanged(chart);
-        } else if ((line.type === 'infinite' || line.type === 'fibonacci' || line.type === 'measure') && line.point1 && line.point2) {
+        } else if ((line.type === 'infinite' || line.type === 'fibonacci' || line.type === 'measure' || SHAPE_TYPES.includes(line.type)) && line.point1 && line.point2) {
             line.point1.x = getDrawingPointX(chart, line.point1) + dx;
             line.point1.y = options.scaleType === 'logarithmic' ? line.point1.y * logMoveRatio : line.point1.y + dy;
             line.point2.x = getDrawingPointX(chart, line.point2) + dx;
@@ -1659,7 +1737,7 @@ export function initEvents(chart) {
             } else {
                 const lineEndPoint = toFreeDrawingPoint(chart.snapPoint);
                 const newLine = {
-                    type: chart.isDrawingFibonacci ? 'fibonacci' : chart.isDrawingMeasure ? 'measure' : chart.isDrawingLine ? 'finite' : 'infinite',
+                    type: chart.isDrawingFibonacci ? 'fibonacci' : chart.isDrawingMeasure ? 'measure' : chart.drawingShape ? chart.drawingShape : chart.isDrawingLine ? 'finite' : 'infinite',
                     scaleType: options.scaleType,
                     color: '#2962ff',
                     width: 2,
@@ -1671,8 +1749,8 @@ export function initEvents(chart) {
                     locked: false,
                     start: chart.isDrawingLine ? toFreeDrawingPoint(chart.lineStartPoint) : undefined,
                     end: chart.isDrawingLine ? lineEndPoint : undefined,
-                    point1: (chart.isDrawingInfiniteLine || chart.isDrawingFibonacci || chart.isDrawingMeasure) ? toFreeDrawingPoint(chart.lineStartPoint) : undefined,
-                    point2: (chart.isDrawingInfiniteLine || chart.isDrawingFibonacci || chart.isDrawingMeasure) ? lineEndPoint : undefined,
+                    point1: (chart.isDrawingInfiniteLine || chart.isDrawingFibonacci || chart.isDrawingMeasure || chart.drawingShape) ? toFreeDrawingPoint(chart.lineStartPoint) : undefined,
+                    point2: (chart.isDrawingInfiniteLine || chart.isDrawingFibonacci || chart.isDrawingMeasure || chart.drawingShape) ? lineEndPoint : undefined,
                 };
                 const before = captureDrawingState(chart);
                 lines.push(newLine);
@@ -1686,6 +1764,7 @@ export function initEvents(chart) {
                 chart.isDrawingVerticalLine = false;
                 chart.isDrawingFibonacci = false;
                 chart.isDrawingMeasure = false;
+                chart.drawingShape = null;
                 chart.isDrawingAlarm = false;
                 chart.showCrosshair = true;
                 deactivateDrawingButtons();
@@ -1873,7 +1952,7 @@ export function initEvents(chart) {
                 } else {
                     const lineEndPoint = toFreeDrawingPoint(point);
                     const newLine = {
-                        type: chart.isDrawingFibonacci ? 'fibonacci' : chart.isDrawingMeasure ? 'measure' : chart.isDrawingLine ? 'finite' : 'infinite',
+                        type: chart.isDrawingFibonacci ? 'fibonacci' : chart.isDrawingMeasure ? 'measure' : chart.drawingShape ? chart.drawingShape : chart.isDrawingLine ? 'finite' : 'infinite',
                         scaleType: options.scaleType,
                         color: '#2962ff',
                         width: 2,
@@ -1885,8 +1964,8 @@ export function initEvents(chart) {
                         locked: false,
                         start: chart.isDrawingLine ? toFreeDrawingPoint(chart.lineStartPoint) : undefined,
                         end: chart.isDrawingLine ? lineEndPoint : undefined,
-                        point1: (chart.isDrawingInfiniteLine || chart.isDrawingFibonacci || chart.isDrawingMeasure) ? toFreeDrawingPoint(chart.lineStartPoint) : undefined,
-                        point2: (chart.isDrawingInfiniteLine || chart.isDrawingFibonacci || chart.isDrawingMeasure) ? lineEndPoint : undefined,
+                        point1: (chart.isDrawingInfiniteLine || chart.isDrawingFibonacci || chart.isDrawingMeasure || chart.drawingShape) ? toFreeDrawingPoint(chart.lineStartPoint) : undefined,
+                        point2: (chart.isDrawingInfiniteLine || chart.isDrawingFibonacci || chart.isDrawingMeasure || chart.drawingShape) ? lineEndPoint : undefined,
                     };
                     if ((newLine.start || newLine.point1) && (newLine.end || newLine.point2)) {
                         const before = captureDrawingState(chart);
@@ -1901,6 +1980,7 @@ export function initEvents(chart) {
                         chart.isDrawingVerticalLine = false;
                         chart.isDrawingFibonacci = false;
                         chart.isDrawingMeasure = false;
+                        chart.drawingShape = null;
                         chart.isDrawingAlarm = false;
                         chart.showCrosshair = true;
                         deactivateDrawingButtons();
@@ -2010,8 +2090,7 @@ export function initEvents(chart) {
             }
             const line = lines[chart.selectedLineIndex];
             const point = getSnappedDrawingPoint(chart, mouseX, mouseY, chartHeight);
-            if (line && line[chart.activeLineHandle]) {
-                line[chart.activeLineHandle] = toFreeDrawingPoint(point);
+            if (line && setDrawingHandlePoint(line, chart.activeLineHandle, toFreeDrawingPoint(point))) {
                 chart.snapPoint = point;
                 markDrawingDragChanged(chart);
             }
@@ -2198,10 +2277,17 @@ export function initEvents(chart) {
     // it was finished, so picking up a drawing tool brings them all back.
     // Capture phase on the menu, so it runs even if a tool's own handler stops
     // the click from going any further.
-    const DRAWING_TOOL_IDS = ['tool-alarm', 'tool-line', 'tool-infinite-line', 'tool-horizontal-line', 'tool-vertical-line', 'tool-fibonacci', 'tool-measure'];
+    const SHAPE_TOOL_IDS = { 'tool-rectangle': 'rectangle', 'tool-ellipse': 'ellipse' };
+    const DRAWING_TOOL_IDS = ['tool-alarm', 'tool-line', 'tool-infinite-line', 'tool-horizontal-line', 'tool-vertical-line', 'tool-fibonacci', 'tool-measure', ...Object.keys(SHAPE_TOOL_IDS)];
     document.getElementById('tool-menu')?.addEventListener('click', (e) => {
         const button = e.target?.closest?.('button');
         if (chart.linesHidden && DRAWING_TOOL_IDS.includes(button?.id)) setLinesHidden(false);
+        // Picking any other tool puts down an armed shape tool, so the older
+        // tools' handlers need not know the shapes exist.
+        if (button && (DRAWING_TOOL_IDS.includes(button.id) || button.id === 'tool-crosshair') && !SHAPE_TOOL_IDS[button.id] && chart.drawingShape) {
+            chart.drawingShape = null;
+            Object.keys(SHAPE_TOOL_IDS).forEach(id => document.getElementById(id)?.classList.remove('active'));
+        }
     }, true);
     const lockLinesButton = document.getElementById('tool-lock-lines');
     const syncLockLinesButton = () => {
@@ -2384,6 +2470,7 @@ export function initEvents(chart) {
             chart.isDrawingVerticalLine = false;
             chart.isDrawingFibonacci = false;
             chart.isDrawingMeasure = false;
+            chart.drawingShape = null;
             chart.isDrawingAlarm = false;
             chart.lineStartPoint = null;
             chart.snapPoint = null;
@@ -2416,6 +2503,7 @@ export function initEvents(chart) {
             chart.isDrawingVerticalLine = false;
             chart.isDrawingFibonacci = false;
             chart.isDrawingMeasure = false;
+            chart.drawingShape = null;
             chart.isDrawingAlarm = false;
             chart.showCrosshair = !chart.isDrawingLine;
             chart.lineStartPoint = null;
@@ -2446,6 +2534,7 @@ export function initEvents(chart) {
             chart.isDrawingVerticalLine = false;
             chart.isDrawingFibonacci = false;
             chart.isDrawingMeasure = false;
+            chart.drawingShape = null;
             chart.isDrawingAlarm = false;
             chart.showCrosshair = !chart.isDrawingInfiniteLine;
             chart.lineStartPoint = null;
@@ -2476,6 +2565,7 @@ export function initEvents(chart) {
             chart.isDrawingVerticalLine = false;
             chart.isDrawingFibonacci = false;
             chart.isDrawingMeasure = false;
+            chart.drawingShape = null;
             chart.isDrawingAlarm = false;
             chart.showCrosshair = !chart.isDrawingHorizontalLine;
             chart.lineStartPoint = null;
@@ -2506,6 +2596,7 @@ export function initEvents(chart) {
             chart.isDrawingHorizontalLine = false;
             chart.isDrawingFibonacci = false;
             chart.isDrawingMeasure = false;
+            chart.drawingShape = null;
             chart.isDrawingAlarm = false;
             chart.showCrosshair = !chart.isDrawingVerticalLine;
             chart.lineStartPoint = null;
@@ -2536,6 +2627,7 @@ export function initEvents(chart) {
             chart.isDrawingHorizontalLine = false;
             chart.isDrawingVerticalLine = false;
             chart.isDrawingMeasure = false;
+            chart.drawingShape = null;
             chart.isDrawingAlarm = false;
             chart.showCrosshair = !chart.isDrawingFibonacci;
             chart.lineStartPoint = null;
@@ -2587,6 +2679,33 @@ export function initEvents(chart) {
         console.error('tool-measure element not found');
     }
 
+    // Rectangle and ellipse: two clicks for opposite corners, like the measure box.
+    Object.entries(SHAPE_TOOL_IDS).forEach(([id, shape]) => {
+        const button = document.getElementById(id);
+        if (!button) return;
+        button.addEventListener('click', () => {
+            const arming = chart.drawingShape !== shape;
+            chart.isDrawingLine = false;
+            chart.isDrawingInfiniteLine = false;
+            chart.isDrawingHorizontalLine = false;
+            chart.isDrawingVerticalLine = false;
+            chart.isDrawingFibonacci = false;
+            chart.isDrawingMeasure = false;
+            chart.isDrawingAlarm = false;
+            chart.drawingShape = arming ? shape : null;
+            chart.showCrosshair = !arming;
+            chart.lineStartPoint = null;
+            chart.snapPoint = null;
+            chart.activeLineHandle = null;
+            chart.selectedLineIndex = -1;
+            syncLineToolbar(chart);
+            deactivateDrawingButtons();
+            button.classList.toggle('active', arming);
+            crosshairButton?.classList.toggle('active', !arming);
+            chart.render();
+        });
+    });
+
     // Same two-step flow as the horizontal line: arm the tool, move to preview,
     // click to drop. The line is a horizontal line; only the alarm field differs.
     const alarmButton = document.getElementById('tool-alarm');
@@ -2599,6 +2718,7 @@ export function initEvents(chart) {
             chart.isDrawingVerticalLine = false;
             chart.isDrawingFibonacci = false;
             chart.isDrawingMeasure = false;
+            chart.drawingShape = null;
             chart.showCrosshair = !chart.isDrawingAlarm;
             chart.lineStartPoint = null;
             chart.snapPoint = null;
@@ -2641,6 +2761,7 @@ export function initEvents(chart) {
             chart.isDrawingVerticalLine = false;
             chart.isDrawingFibonacci = false;
             chart.isDrawingMeasure = false;
+            chart.drawingShape = null;
             chart.isDrawingAlarm = false;
             chart.lineStartPoint = null;
             chart.snapPoint = null;

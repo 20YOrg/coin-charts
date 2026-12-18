@@ -752,9 +752,10 @@
         gap: 0;
     }
 
+    /* Fourteen buttons share a 375px row: 24px each still fits with the undo gap. */
     #tool-menu button {
-        width: 26px;
-        min-width: 26px;
+        width: 24px;
+        min-width: 24px;
     }
 
     #tool-menu #tool-undo {

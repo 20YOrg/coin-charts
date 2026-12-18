@@ -131,6 +131,8 @@ export class Chart {
         this.isDrawingVerticalLine = false;
         this.isDrawingFibonacci = false;
         this.isDrawingMeasure = false;
+        // 'rectangle' or 'ellipse' while one of the shape tools is armed.
+        this.drawingShape = null;
         this.isDrawingAlarm = false;
         this.lineStartPoint = null;
         this.snapPoint = null;
@@ -1404,7 +1406,7 @@ export class Chart {
 
         const priceTicks = this.getPriceTicks(chartHeight);
         const timeTicks = this.getTimeTicks(visibleStartIndex, visibleEndIndex, candleWidth, spacing, chartWidth);
-        const isDrawingTool = this.isDrawingLine || this.isDrawingInfiniteLine || this.isDrawingHorizontalLine || this.isDrawingVerticalLine || this.isDrawingFibonacci || this.isDrawingMeasure || this.isDrawingAlarm;
+        const isDrawingTool = this.isDrawingLine || this.isDrawingInfiniteLine || this.isDrawingHorizontalLine || this.isDrawingVerticalLine || this.isDrawingFibonacci || this.isDrawingMeasure || this.drawingShape || this.isDrawingAlarm;
 
         this.canvas.parentElement?.classList.toggle('drawing-mode', isDrawingTool);
         this.canvas.parentElement?.classList.toggle('line-selected-mode', this.selectedLineIndex !== -1);

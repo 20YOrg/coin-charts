@@ -3,7 +3,9 @@ export const TIME_AXIS_HEIGHT = 24;
 export const LABEL_MARGIN = 30;
 export const CANDLE_SPACING = 2;
 export const PRICE_STEPS = 5;
-const DRAWING_TYPES = ['finite', 'infinite', 'horizontal', 'vertical', 'fibonacci', 'measure'];
+const DRAWING_TYPES = ['finite', 'infinite', 'horizontal', 'vertical', 'fibonacci', 'measure', 'rectangle', 'ellipse'];
+// Shapes are stored as two opposite corners, point1 and point2.
+export const SHAPE_TYPES = ['rectangle', 'ellipse'];
 
 // An alarm is not its own drawing type: it is a horizontal line carrying an extra
 // `alarm` field, so every geometry path (time anchoring, interval remapping, hit
@@ -193,7 +195,7 @@ export function normalizeDrawing(line) {
         return { ...base, start: sanitizeDrawingPoint(line.start), end: sanitizeDrawingPoint(line.end) };
     }
 
-    if ((inferredType === 'infinite' || inferredType === 'fibonacci' || inferredType === 'measure') && isValidDrawingPoint(line.point1) && isValidDrawingPoint(line.point2)) {
+    if ((inferredType === 'infinite' || inferredType === 'fibonacci' || inferredType === 'measure' || SHAPE_TYPES.includes(inferredType)) && isValidDrawingPoint(line.point1) && isValidDrawingPoint(line.point2)) {
         return { ...base, point1: sanitizeDrawingPoint(line.point1), point2: sanitizeDrawingPoint(line.point2) };
     }
 
