@@ -4,7 +4,7 @@ import { renderGrid, renderCandles, renderCrosshair, renderCrosshairAxisLabels, 
 import { renderIndicators, getBollingerPoints, renderBollingerFill, renderBollingerLines } from './indicators.js';
 import { renderPriceProfile, hitPriceProfile } from './profile.js';
 import { renderPriceBands, hitPriceBands } from './bands.js';
-import { priceToY, yToPrice, formatDate, parseDateUTC, toISODate, toIntervalKey, addMonthsClamped, generateMonthTicks, parseIntervalSpec, isSubDailySpec, formatTimeOfDay, DAY_MS, AXIS_MARGIN, TIME_AXIS_HEIGHT, CANDLE_SPACING, normalizeDrawing, ALARM_STATES } from './utils.js';
+import { priceToY, yToPrice, formatDate, parseDateUTC, toISODate, toIntervalKey, addMonthsClamped, generateMonthTicks, parseIntervalSpec, isSubDailySpec, formatTimeOfDay, DAY_MS, AXIS_MARGIN, TIME_AXIS_HEIGHT, CANDLE_SPACING, normalizeDrawing, groupParallelDrawings, ALARM_STATES } from './utils.js';
 
 const DRAWINGS_STORAGE_KEY = 'coin-charts:btc-usd:drawings:v1';
 const LINES_LOCKED_STORAGE_KEY = 'coin-charts:lines-locked';
@@ -284,6 +284,7 @@ export class Chart {
             }
             this.lines = saved.map(normalizeDrawing).filter(Boolean);
             this.lines.forEach(line => this.ensureDrawingTimes(line));
+            groupParallelDrawings(this.lines);
             this.remapDrawingsToInterval();
             this.selectedLineIndex = -1;
             this.hoveredLineIndex = -1;
@@ -1423,11 +1424,12 @@ export class Chart {
         this.priceBandsLayout = renderPriceBands(this.ctx, this.priceBands, this, chartWidth, chartHeight);
         // Under the candles: the bars sit where the latest candles are drawn.
         this.priceProfileLayout = renderPriceProfile(this.ctx, this.priceProfile, this.view, chartWidth, chartHeight, this.options.scaleType, this.priceProfileHover);
+        renderLines(this.ctx, this.lines, this.selectedLineIndex, this, width, height, candleWidth, spacing, 'under');
         renderCandles(this.ctx, this.options, this.dataManager.data, this.view, width, height, candleWidth, spacing);
         renderBollingerLines(this.ctx, this.bollinger, bollingerPoints);
         renderIndicators(this.ctx, this.movingAverages, this.dataManager.data, this.view, width, height, candleWidth, spacing, this.options.scaleType);
         this.renderHighLowMarkers(startIndex, endIndex, chartHeight, chartWidth, candleWidth, spacing);
-        renderLines(this.ctx, this.lines, this.selectedLineIndex, this, width, height, candleWidth, spacing);
+        renderLines(this.ctx, this.lines, this.selectedLineIndex, this, width, height, candleWidth, spacing, 'over');
         renderDrawingFeedback(this.ctx, this, width, height, candleWidth, spacing);
         renderCrosshair(this.ctx, this.crosshair, this.showCrosshair, isDrawingTool, false, this.options, this.dataManager.data, this.view, width, height, candleWidth, spacing);
         this.ctx.restore();

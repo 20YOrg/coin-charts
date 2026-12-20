@@ -102,7 +102,7 @@ function drawStarGlyph(ctx, cx, cy, radius, color) {
 function drawAlarmBadge(ctx, x, y, alarm, background) {
     const color = alarmColor(alarm);
     ctx.save();
-    if (alarm.state === 'paused') ctx.globalAlpha = 0.5;
+    if (alarm.state === 'paused') ctx.globalAlpha *= 0.5;
     ctx.setLineDash([]);
     ctx.fillStyle = background;
     ctx.strokeStyle = color;
@@ -131,7 +131,7 @@ function applyAlarmLineState(ctx, line, alarm) {
         ctx.strokeStyle = ALARM_TRIGGERED_COLOR;
         ctx.lineWidth = Math.max(1, (line.width || 2) - 1);
     } else if (alarm.state === 'paused') {
-        ctx.globalAlpha = 0.5;
+        ctx.globalAlpha *= 0.5;
     }
 }
 
@@ -357,6 +357,7 @@ function renderShape(ctx, line, isSelected, chart, chartHeight, slotWidth) {
     const lineWidth = line.width || 2;
 
     ctx.save();
+    const baseAlpha = ctx.globalAlpha;
     ctx.beginPath();
     if (line.type === 'ellipse') {
         ctx.ellipse(left + width / 2, top + height / 2, Math.max(0.5, width / 2), Math.max(0.5, height / 2), 0, 0, Math.PI * 2);
@@ -364,9 +365,9 @@ function renderShape(ctx, line, isSelected, chart, chartHeight, slotWidth) {
         ctx.rect(Math.round(left) + 0.5, Math.round(top) + 0.5, Math.round(width), Math.round(height));
     }
     ctx.fillStyle = color;
-    ctx.globalAlpha = 0.14;
+    ctx.globalAlpha = baseAlpha * 0.14;
     ctx.fill();
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = baseAlpha;
     if (isSelected || isHovered || isTouchPulse) {
         strokeInteractionHalo(ctx, (isDragging || isTouchPulse) ? 'rgba(41, 98, 255, 0.24)' : 'rgba(41, 98, 255, 0.13)', lineWidth, isDragging || isTouchPulse);
     }
@@ -730,11 +731,91 @@ export function renderCrosshairAxisLabels(ctx, crosshair, showCrosshair, isDrawi
     ctx.fillText(timeText, timeX + timeWidth / 2, timeAxisCenterY);
 }
 
-export function renderLines(ctx, lines, selectedLineIndex, chart, width, height, candleWidth, spacing) {
+// Drawings sit under the candles so a crowded chart still shows price. Clicking
+// one picks out its group (drawings pasted from one another) by fading the rest;
+// it all stays under the candles, and only the drag handles come on top.
+// Hovering changes nothing. A measure is a readout, not a level: always on top.
+const UNPICKED_ALPHA = 0.15;
+const PICK_FADE_MS = 220;
+
+// Each drawing eases from wherever it is toward its target, so a click halfway
+// through a fade turns it around smoothly instead of jumping.
+function easedDrawingAlpha(chart, line, target, now = performance.now()) {
+    if (!chart.drawingFades) chart.drawingFades = new WeakMap();
+    let fade = chart.drawingFades.get(line);
+    if (!fade) {
+        fade = { from: target, to: target, start: now - PICK_FADE_MS, value: target };
+        chart.drawingFades.set(line, fade);
+    }
+    if (fade.to !== target) {
+        fade.from = fade.value;
+        fade.to = target;
+        fade.start = now;
+    }
+    const t = Math.min(1, Math.max(0, (now - fade.start) / PICK_FADE_MS));
+    const eased = 1 - Math.pow(1 - t, 3);
+    fade.value = fade.from + (fade.to - fade.from) * eased;
+    if (t < 1) chart.requestRender?.();
+    return fade.value;
+}
+
+export function getPickedGroup(chart) {
+    const index = chart.selectedLineIndex;
+    const line = index >= 0 ? chart.lines?.[index] : null;
+    if (!line) return null;
+    return { index, groupId: line.groupId || null };
+}
+
+export function isPickedDrawing(chart, index, picked = getPickedGroup(chart)) {
+    if (!picked) return true;
+    if (index === picked.index) return true;
+    return !!picked.groupId && chart.lines?.[index]?.groupId === picked.groupId;
+}
+
+function drawHandle(ctx, chart, x, y, chartWidth, chartHeight) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x < -8 || x > chartWidth + 8 || y < -8 || y > chartHeight + 8) return;
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+}
+
+// The selected drawing's handles, drawn again above the candles so they can be grabbed.
+function renderSelectionHandles(ctx, line, chart, chartWidth, chartHeight, slotWidth) {
+    const toX = (point) => getDrawingPointX(chart, point) * slotWidth + chart.view.offsetX;
+    const toY = (point) => priceToY(point.y, chartHeight, chart.view, chart.options.scaleType);
+    let points = [];
+    if (line.type === 'finite') points = [line.start, line.end].filter(Boolean).map(p => [toX(p), toY(p)]);
+    else if (line.type === 'infinite' || line.type === 'fibonacci') points = [line.point1, line.point2].filter(Boolean).map(p => [toX(p), toY(p)]);
+    else if (SHAPE_TYPES.includes(line.type)) {
+        const corners = getShapeCorners(chart, line, chartHeight, slotWidth);
+        if (corners) {
+            const { x1, y1, x2, y2 } = corners;
+            points = [[x1, y1], [x2, y2], [x1, y2], [x2, y1]];
+        }
+    } else if (line.type === 'horizontal' && line.point1) {
+        points = [[Math.max(10, Math.min(chartWidth - 10, toX(line.point1))), toY(line.point1)]];
+    } else if (line.type === 'vertical' && line.point1) {
+        points = [[toX(line.point1), Math.max(10, Math.min(chartHeight - 10, toY(line.point1)))]];
+    }
+    if (!points.length) return;
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = chart.options.handleFill;
+    ctx.strokeStyle = chart.options.handleStroke;
+    ctx.lineWidth = 2;
+    points.forEach(([x, y]) => drawHandle(ctx, chart, x, y, chartWidth, chartHeight));
+    ctx.restore();
+}
+
+export function renderLines(ctx, lines, selectedLineIndex, chart, width, height, candleWidth, spacing, layer = 'all') {
     const chartHeight = height - TIME_AXIS_HEIGHT;
     const chartWidth = width - AXIS_MARGIN;
     const slotWidth = candleWidth + spacing;
     ctx.chartOptions = chart.options;
+    const picked = getPickedGroup(chart);
 
     lines.forEach((line, index) => {
         if (!line || (!line.start && !line.point1)) {
@@ -742,6 +823,20 @@ export function renderLines(ctx, lines, selectedLineIndex, chart, width, height,
             return;
         }
         if (chart.isLineHidden(line)) return;
+        const onTop = line.type === 'measure';
+        if (layer === 'over' && !onTop) {
+            if (index === selectedLineIndex) {
+                try {
+                    renderSelectionHandles(ctx, line, chart, chartWidth, chartHeight, slotWidth);
+                } catch (e) {
+                    console.error('Error rendering handles', index, line, e);
+                }
+            }
+            return;
+        }
+        if (layer === 'under' && onTop) return;
+        ctx.save();
+        if (!onTop) ctx.globalAlpha *= easedDrawingAlpha(chart, line, isPickedDrawing(chart, index, picked) ? 1 : UNPICKED_ALPHA);
         try {
             const isSelected = index === selectedLineIndex;
             if (line.type === 'fibonacci') {
@@ -832,6 +927,8 @@ export function renderLines(ctx, lines, selectedLineIndex, chart, width, height,
             }
         } catch (e) {
             console.error('Error rendering line', index, line, e);
+        } finally {
+            ctx.restore();
         }
     });
     ctx.lineWidth = 1;

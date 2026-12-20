@@ -166,6 +166,49 @@ export function sanitizeDrawingPoint(point) {
     };
 }
 
+// Sloped lines drawn before paste-grouping existed: copies of one line share its
+// slope to the last digit (pasting and dragging shift both ends by the same
+// amount), which no two lines drawn by hand ever do. Those become a group.
+// Flat lines are left alone: equal slopes of zero say nothing. Lines already in
+// a group keep it. Returns how many lines were given a group.
+export function groupParallelDrawings(lines, makeId = createAlarmId) {
+    const buckets = new Map();
+    lines.forEach((line) => {
+        if (!line || line.groupId || (line.type !== 'finite' && line.type !== 'infinite')) return;
+        const a = line.type === 'finite' ? line.start : line.point1;
+        const b = line.type === 'finite' ? line.end : line.point2;
+        if (!a || !b) return;
+        const ta = Date.parse(a.time);
+        const tb = Date.parse(b.time);
+        const dx = Number.isFinite(ta) && Number.isFinite(tb) ? (tb - ta) / DAY_MS : b.x - a.x;
+        if (!Number.isFinite(dx) || Math.abs(dx) < 1e-9) return;
+        const log = line.scaleType === 'logarithmic';
+        if (log && (a.y <= 0 || b.y <= 0)) return;
+        const dy = log ? Math.log(b.y) - Math.log(a.y) : b.y - a.y;
+        const slope = dy / dx;
+        if (!Number.isFinite(slope) || slope === 0) return;
+        const key = `${line.type}|${log ? 'log' : 'lin'}`;
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push({ line, slope });
+    });
+    let grouped = 0;
+    buckets.forEach((entries) => {
+        const groups = [];
+        entries.forEach((entry) => {
+            const match = groups.find(group => Math.abs(group.slope - entry.slope) <= Math.abs(group.slope) * 1e-6);
+            if (match) match.members.push(entry.line);
+            else groups.push({ slope: entry.slope, members: [entry.line] });
+        });
+        groups.forEach((group) => {
+            if (group.members.length < 2) return;
+            const groupId = makeId();
+            group.members.forEach((line) => { line.groupId = groupId; });
+            grouped += group.members.length;
+        });
+    });
+    return grouped;
+}
+
 export function normalizeDrawing(line) {
     if (!line || typeof line !== 'object') return null;
     const knownType = DRAWING_TYPES.includes(line.type) ? line.type : null;
@@ -190,6 +233,8 @@ export function normalizeDrawing(line) {
         // Only horizontal lines can carry an alarm; anything else drops it.
         alarm: inferredType === 'horizontal' ? normalizeAlarm(line.alarm) : null,
     };
+    // Drawings pasted from one another share a group: any number of them, any spacing.
+    if (typeof line.groupId === 'string' && line.groupId) base.groupId = line.groupId.slice(0, 64);
 
     if (inferredType === 'finite' && isValidDrawingPoint(line.start) && isValidDrawingPoint(line.end)) {
         return { ...base, start: sanitizeDrawingPoint(line.start), end: sanitizeDrawingPoint(line.end) };

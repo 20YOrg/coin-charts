@@ -1271,6 +1271,12 @@ export function initEvents(chart) {
         if (pastedLine.alarm) {
             pastedLine.alarm = { ...pastedLine.alarm, id: createAlarmId(), state: 'armed' };
         }
+        // A paste joins the drawing it came from: a set of parallels built by
+        // copy-and-drag is one group, which clicking any of them picks out together.
+        const source = chart.copiedFrom && lines.includes(chart.copiedFrom) ? chart.copiedFrom : null;
+        const groupId = pastedLine.groupId || source?.groupId || createAlarmId();
+        if (source && !source.groupId) source.groupId = groupId;
+        pastedLine.groupId = groupId;
         lines.push(pastedLine);
         pushDrawingHistory(chart, before);
         chart.emitAlarmChange('create', pastedLine);
@@ -1288,6 +1294,8 @@ export function initEvents(chart) {
         const drawing = cloneDrawing(lines[chart.selectedLineIndex]);
         if (!drawing) return;
         chart.copiedDrawing = drawing;
+        // Kept so the first paste can put the original in the new group too.
+        chart.copiedFrom = lines[chart.selectedLineIndex];
         syncLineToolbar(chart);
     }
 
@@ -1296,6 +1304,7 @@ export function initEvents(chart) {
         const drawing = cloneDrawing(lines[chart.selectedLineIndex]);
         if (!drawing) return;
         chart.copiedDrawing = drawing;
+        chart.copiedFrom = null;
         deleteSelectedLine(chart);
     }
 
