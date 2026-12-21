@@ -154,13 +154,14 @@ export class Chart {
         this.drawingDragSnapshot = null;
         this.drawingDragChanged = false;
         this.renderQueued = false;
+        this.resizeFrame = 0;
         this.inertiaFrame = null;
         this.dragVelocityX = 0;
         this.dragVelocityY = 0;
         this.lastDragTime = 0;
         this.drawingsReady = false;
 
-        this.resize();
+        this.resizeNow();
         this.dataManager.setData(options.data || [], options.interval || '1D');
         this.loadDrawings();
         initEvents(this);
@@ -617,13 +618,31 @@ export class Chart {
         }
     }
 
+    // Dragging a window edge fires the window's resize event and any host's
+    // ResizeObserver in the same frame, and each used to re-measure and repaint
+    // on the spot: every drawing redrawn twice a frame. Batch them into one
+    // repaint on the next frame. Call resizeNow() where the canvas has to be
+    // right before the code that follows runs.
     resize() {
+        if (this.resizeFrame) return;
+        this.resizeFrame = requestAnimationFrame(() => {
+            this.resizeFrame = 0;
+            this.resizeNow();
+        });
+    }
+
+    resizeNow() {
+        if (this.resizeFrame) {
+            cancelAnimationFrame(this.resizeFrame);
+            this.resizeFrame = 0;
+        }
         const dpr = window.devicePixelRatio || 1;
-        this.canvas.width = this.canvas.offsetWidth * dpr;
-        this.canvas.height = this.canvas.offsetHeight * dpr;
-        this.ctx.scale(dpr, dpr);
-        const width = this.canvas.offsetWidth;
-        const lastIndex = this.dataManager.data.length - 1;
+        const bitmapWidth = Math.floor(this.canvas.offsetWidth * dpr);
+        const bitmapHeight = Math.floor(this.canvas.offsetHeight * dpr);
+        // Reassigning the size reallocates the bitmap even when it is unchanged.
+        if (this.canvas.width !== bitmapWidth) this.canvas.width = bitmapWidth;
+        if (this.canvas.height !== bitmapHeight) this.canvas.height = bitmapHeight;
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         if (this.view.timeRange) {
             const startIndex = this.getIndexAtOrAfter(this.view.timeRange.startDate);
             const endIndex = this.getIndexAtOrBefore(this.view.timeRange.endDate);
