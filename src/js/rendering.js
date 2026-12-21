@@ -810,6 +810,35 @@ function renderSelectionHandles(ctx, line, chart, chartWidth, chartHeight, slotW
     ctx.restore();
 }
 
+// Every repaint walks every drawing, including the ones drawn months away from
+// what is on screen, and building one costs as much off screen as on. Skip the
+// ones that cannot reach the viewport. The margin covers what hangs off a
+// drawing's own points: its text (offset up to 240px, plus the text itself)
+// and a measure's readout box.
+const OFFSCREEN_MARGIN = 360;
+
+export function isDrawingOffscreen(chart, line, chartWidth, chartHeight, slotWidth) {
+    const [a, b] = line.type === 'finite' ? [line.start, line.end] : [line.point1, line.point2];
+    if (!a) return false;
+    const toX = (point) => getDrawingPointX(chart, point) * slotWidth + chart.view.offsetX;
+    const xa = toX(a);
+    if (!Number.isFinite(xa)) return false;
+    if (line.type === 'vertical') return xa < -OFFSCREEN_MARGIN || xa > chartWidth + OFFSCREEN_MARGIN;
+    // These run across the whole chart whatever their anchors.
+    if (line.type === 'infinite' || line.type === 'horizontal' || !b) return false;
+    const xb = toX(b);
+    if (!Number.isFinite(xb)) return false;
+    if (Math.min(xa, xb) > chartWidth + OFFSCREEN_MARGIN) return true;
+    // A fibonacci's levels run on to the right edge from its leftmost anchor.
+    if (line.type === 'fibonacci') return false;
+    if (Math.max(xa, xb) < -OFFSCREEN_MARGIN) return true;
+    const scaleType = chart.options.scaleType;
+    const ya = priceToY(a.y, chartHeight, chart.view, scaleType);
+    const yb = priceToY(b.y, chartHeight, chart.view, scaleType);
+    if (!Number.isFinite(ya) || !Number.isFinite(yb)) return false;
+    return Math.max(ya, yb) < -OFFSCREEN_MARGIN || Math.min(ya, yb) > chartHeight + OFFSCREEN_MARGIN;
+}
+
 export function renderLines(ctx, lines, selectedLineIndex, chart, width, height, candleWidth, spacing, layer = 'all') {
     const chartHeight = height - TIME_AXIS_HEIGHT;
     const chartWidth = width - AXIS_MARGIN;
@@ -835,6 +864,8 @@ export function renderLines(ctx, lines, selectedLineIndex, chart, width, height,
             return;
         }
         if (layer === 'under' && onTop) return;
+        if (index !== selectedLineIndex && index !== chart.editingLineTextIndex
+            && isDrawingOffscreen(chart, line, chartWidth, chartHeight, slotWidth)) return;
         ctx.save();
         if (!onTop) ctx.globalAlpha *= easedDrawingAlpha(chart, line, isPickedDrawing(chart, index, picked) ? 1 : UNPICKED_ALPHA);
         try {
@@ -856,10 +887,9 @@ export function renderLines(ctx, lines, selectedLineIndex, chart, width, height,
                 return;
             }
             const points = getLinePoints(chart, line, width, chartHeight, candleWidth, spacing, 50);
-            if (!points || points.length < 2) {
-                console.warn('No valid points for line:', line);
-                return;
-            }
+            // Fewer than two points is a line that is off screen: nothing to draw,
+            // and nothing to report — warning here logged once per line per repaint.
+            if (!points || points.length < 2) return;
             const isHovered = index === chart.hoveredLineIndex;
             const isDragging = isSelected && (chart.isMovingLine || chart.activeLineHandle);
             const isTouchPulse = index === chart.selectedLineIndex && chart.touchDragFeedbackUntil && performance.now() < chart.touchDragFeedbackUntil;
