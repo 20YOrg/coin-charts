@@ -898,8 +898,15 @@ export function renderLines(ctx, lines, selectedLineIndex, chart, width, height,
             if (line.style === 'dashed') ctx.setLineDash([8, 5]);
             if (line.style === 'dotted') ctx.setLineDash([2, 5]);
             ctx.beginPath();
-            for (let i = 0; i < points.length; i++) {
-                const { x, y } = points[i];
+            // Drawn on the scale it is shown on, a line is straight on screen and
+            // its samples all sit on it, so stroke it end to end. Stroking the 50
+            // samples instead is the same picture at many times the raster cost:
+            // with ~90 lines across a zoomed-out chart the page fell to ~6 fps.
+            // Only a line drawn on the other scale bends and needs every sample.
+            const straight = (line.scaleType || chart.options.scaleType) === chart.options.scaleType;
+            const path = straight ? [points[0], points[points.length - 1]] : points;
+            for (let i = 0; i < path.length; i++) {
+                const { x, y } = path[i];
                 if (i === 0) ctx.moveTo(x, y);
                 else ctx.lineTo(x, y);
             }
