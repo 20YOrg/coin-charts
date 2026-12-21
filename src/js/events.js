@@ -426,10 +426,10 @@ function toggleInSelection(chart, index) {
     chart.multiSelection = next.length > 1 ? { primary: next[0], extras: next.slice(1) } : null;
 }
 
-function deleteSelectedLine(chart, { primaryOnly = false } = {}) {
+function deleteSelectedLine(chart) {
     if (chart.selectedLineIndex === -1) return;
     const before = captureDrawingState(chart);
-    const doomed = primaryOnly ? [selectedLine(chart)] : getSelectedLines(chart);
+    const doomed = getSelectedLines(chart);
     // Spliced in place: the host holds on to this array.
     doomed.forEach((removed) => {
         const index = chart.lines.indexOf(removed);
@@ -1276,57 +1276,74 @@ export function initEvents(chart) {
         }
     }
 
+    // The clipboard holds every drawing that was selected when it was copied, in
+    // selection order. copiedDrawing (the first) is kept for what only asks
+    // whether there is anything to paste.
+    function setClipboard(drawings, sources) {
+        chart.copiedDrawings = drawings;
+        chart.copiedSources = sources;
+        chart.copiedDrawing = drawings[0] || null;
+    }
+
     function pasteCopiedDrawing() {
         chart.showHiddenLines?.();
         if (!chart.copiedDrawing) return;
-        const before = captureDrawingState(chart);
-        const pastedLine = cloneDrawing(chart.copiedDrawing);
-        if (!pastedLine) {
-            chart.copiedDrawing = null;
+        const copied = chart.copiedDrawings?.length ? chart.copiedDrawings : [chart.copiedDrawing];
+        const sources = chart.copiedSources || [];
+        const pasted = copied.map(cloneDrawing);
+        if (!pasted.every(Boolean)) {
+            setClipboard([], []);
             syncLineToolbar(chart);
             return;
         }
-        offsetDrawingObject(pastedLine, canvas.offsetHeight - TIME_AXIS_HEIGHT);
-        // A pasted alarm is a separate alarm: fresh id, and armed again even if the
-        // one it was copied from had already fired.
-        if (pastedLine.alarm) {
-            pastedLine.alarm = { ...pastedLine.alarm, id: createAlarmId(), state: 'armed' };
-        }
-        // A paste joins the drawing it came from: a set of parallels built by
-        // copy-and-drag is one group, which clicking any of them picks out together.
-        const source = chart.copiedFrom && lines.includes(chart.copiedFrom) ? chart.copiedFrom : null;
-        const groupId = pastedLine.groupId || source?.groupId || createAlarmId();
-        if (source && !source.groupId) source.groupId = groupId;
-        pastedLine.groupId = groupId;
-        lines.push(pastedLine);
+        const before = captureDrawingState(chart);
+        const chartHeight = canvas.offsetHeight - TIME_AXIS_HEIGHT;
+        pasted.forEach((pastedLine, index) => {
+            offsetDrawingObject(pastedLine, chartHeight);
+            // A pasted alarm is a separate alarm: fresh id, and armed again even if the
+            // one it was copied from had already fired.
+            if (pastedLine.alarm) {
+                pastedLine.alarm = { ...pastedLine.alarm, id: createAlarmId(), state: 'armed' };
+            }
+            // A paste joins the drawing it came from: a set of parallels built by
+            // copy-and-drag is one group, which clicking any of them picks out together.
+            const source = sources[index] && lines.includes(sources[index]) ? sources[index] : null;
+            const groupId = pastedLine.groupId || source?.groupId || createAlarmId();
+            if (source && !source.groupId) source.groupId = groupId;
+            pastedLine.groupId = groupId;
+            lines.push(pastedLine);
+        });
         pushDrawingHistory(chart, before);
-        chart.emitAlarmChange('create', pastedLine);
-        chart.selectedLineIndex = chart.linesLocked ? -1 : lines.length - 1;
+        pasted.forEach(pastedLine => chart.emitAlarmChange('create', pastedLine));
+        // What was just pasted is what is selected, ready to drag into place.
+        chart.selectedLineIndex = chart.linesLocked ? -1 : lines.indexOf(pasted[0]);
+        chart.multiSelection = !chart.linesLocked && pasted.length > 1
+            ? { primary: pasted[0], extras: pasted.slice(1) }
+            : null;
         chart.hoveredLineIndex = -1;
         chart.activeLineHandle = null;
         chart.isMovingLine = false;
-        chart.copiedDrawing = cloneDrawing(pastedLine);
+        // The next paste steps on from this one.
+        setClipboard(pasted.map(cloneDrawing), sources);
         syncLineToolbar(chart);
         chart.render();
     }
 
     function copySelectedDrawing() {
-        if (chart.selectedLineIndex === -1 || !lines[chart.selectedLineIndex]) return;
-        const drawing = cloneDrawing(lines[chart.selectedLineIndex]);
-        if (!drawing) return;
-        chart.copiedDrawing = drawing;
-        // Kept so the first paste can put the original in the new group too.
-        chart.copiedFrom = lines[chart.selectedLineIndex];
+        const selected = getSelectedLines(chart);
+        const drawings = selected.map(cloneDrawing);
+        if (!drawings.length || !drawings.every(Boolean)) return;
+        // The originals are kept so the first paste can put each in a group with its copy.
+        setClipboard(drawings, selected);
         syncLineToolbar(chart);
     }
 
     function cutSelectedDrawing() {
-        if (chart.selectedLineIndex === -1 || !lines[chart.selectedLineIndex]) return;
-        const drawing = cloneDrawing(lines[chart.selectedLineIndex]);
-        if (!drawing) return;
-        chart.copiedDrawing = drawing;
-        chart.copiedFrom = null;
-        deleteSelectedLine(chart, { primaryOnly: true });
+        const selected = getSelectedLines(chart);
+        const drawings = selected.map(cloneDrawing);
+        if (!drawings.length || !drawings.every(Boolean)) return;
+        setClipboard(drawings, []);
+        deleteSelectedLine(chart);
     }
 
     function getTouchPoint(touch, rect) {
