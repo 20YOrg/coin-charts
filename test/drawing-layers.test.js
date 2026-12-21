@@ -46,3 +46,20 @@ test('existing copies of one sloped line are grouped on load', async () => {
     assert.deepEqual(lines.map(l => l.groupId ?? null), ['g1', 'g1', 'g1', null, null, null, null, 'kept', null]);
     assert.equal(groupParallelDrawings(lines, () => `g${++n}`), 0, 'idempotent');
 });
+
+test('shift-clicked drawings stay selected with the one they were added to', async () => {
+    const { getSelectedLines } = await import('../src/js/rendering.js');
+    const lines = [finite(), finite(), finite('g1'), finite('g1'), finite()];
+    const chart = { lines, selectedLineIndex: 0, multiSelection: { primary: lines[0], extras: [lines[1], lines[2]] } };
+    assert.deepEqual(getSelectedLines(chart), [lines[0], lines[1], lines[2]]);
+    // Picked: the selection plus the rest of any group in it.
+    assert.deepEqual(lines.map((_, i) => isPickedDrawing(chart, i)), [true, true, true, true, false]);
+    // Deleted drawings drop out of the selection.
+    chart.lines = [lines[0], lines[2], lines[3], lines[4]];
+    assert.deepEqual(getSelectedLines(chart), [lines[0], lines[2]]);
+    // Selecting something else, or nothing, drops the extras.
+    chart.selectedLineIndex = 3;
+    assert.deepEqual(getSelectedLines(chart), [lines[4]]);
+    chart.selectedLineIndex = -1;
+    assert.deepEqual(getSelectedLines(chart), []);
+});

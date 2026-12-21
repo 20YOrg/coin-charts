@@ -1,5 +1,5 @@
 import { openMAModal } from './modal.js';
-import { getShapeCorners } from './rendering.js';
+import { getShapeCorners, getSelectedLines } from './rendering.js';
 import { getLinePoints, getDrawingPointX, distanceToLineSegment, priceToY, yToPrice, toIntervalKey, parseIntervalSpec, isSubDailySpec, AXIS_MARGIN, TIME_AXIS_HEIGHT, normalizeDrawing, SHAPE_TYPES, createAlarmId, ALARM_DIRECTIONS, ALARM_STATES } from './utils.js';
 
 const ALARM_LINE_COLOR = '#f59e0b';
@@ -325,12 +325,13 @@ function finishDrawingDragHistory(chart) {
     if (chart.drawingDragSnapshot && chart.drawingDragChanged) {
         pushDrawingHistory(chart, chart.drawingDragSnapshot);
         // Once per drag, not once per frame.
-        const dragged = selectedLine(chart);
-        if (dragged?.alarm) chart.emitAlarmChange('move', dragged);
+        getSelectedLines(chart).forEach((dragged) => {
+            if (dragged.alarm) chart.emitAlarmChange('move', dragged);
+        });
     }
     chart.drawingDragSnapshot = null;
     chart.drawingDragChanged = false;
-    chart.movingLineSnapshot = null;
+    chart.movingLineSnapshots = null;
 }
 
 function syncLineToolbar(chart) {
@@ -395,11 +396,13 @@ function syncAlarmControls(line) {
     }
 }
 
-function mutateSelectedLine(chart, updater) {
+// Style changes from the toolbar go to every selected drawing; an alarm belongs
+// to the one line it is on, so that passes primaryOnly.
+function mutateSelectedLine(chart, updater, { primaryOnly = false } = {}) {
     const line = selectedLine(chart);
     if (!line) return;
     const before = captureDrawingState(chart);
-    updater(line);
+    (primaryOnly ? [line] : getSelectedLines(chart)).forEach(target => updater(target));
     pushDrawingHistory(chart, before);
     syncLineToolbar(chart);
     chart.render();
@@ -408,15 +411,33 @@ function mutateSelectedLine(chart, updater) {
 function mutateSelectedAlarm(chart, updater) {
     const line = selectedLine(chart);
     if (!line?.alarm) return;
-    mutateSelectedLine(chart, target => updater(target.alarm, target));
+    mutateSelectedLine(chart, target => updater(target.alarm, target), { primaryOnly: true });
     chart.emitAlarmChange('update', line);
 }
 
-function deleteSelectedLine(chart) {
+function toggleInSelection(chart, index) {
+    const line = chart.lines[index];
+    if (!line) return;
+    const selected = getSelectedLines(chart);
+    const next = selected.includes(line)
+        ? selected.filter(item => item !== line)
+        : [...selected, line];
+    chart.selectedLineIndex = next.length ? chart.lines.indexOf(next[0]) : -1;
+    chart.multiSelection = next.length > 1 ? { primary: next[0], extras: next.slice(1) } : null;
+}
+
+function deleteSelectedLine(chart, { primaryOnly = false } = {}) {
     if (chart.selectedLineIndex === -1) return;
     const before = captureDrawingState(chart);
-    const [removed] = chart.lines.splice(chart.selectedLineIndex, 1);
-    if (removed?.alarm) chart.emitAlarmChange('delete', removed);
+    const doomed = primaryOnly ? [selectedLine(chart)] : getSelectedLines(chart);
+    // Spliced in place: the host holds on to this array.
+    doomed.forEach((removed) => {
+        const index = chart.lines.indexOf(removed);
+        if (index === -1) return;
+        chart.lines.splice(index, 1);
+        if (removed.alarm) chart.emitAlarmChange('delete', removed);
+    });
+    chart.multiSelection = null;
     pushDrawingHistory(chart, before);
     chart.selectedLineIndex = -1;
     chart.activeLineHandle = null;
@@ -1305,7 +1326,7 @@ export function initEvents(chart) {
         if (!drawing) return;
         chart.copiedDrawing = drawing;
         chart.copiedFrom = null;
-        deleteSelectedLine(chart);
+        deleteSelectedLine(chart, { primaryOnly: true });
     }
 
     function getTouchPoint(touch, rect) {
@@ -1361,13 +1382,17 @@ export function initEvents(chart) {
         chart.crosshair = chart.showCrosshair ? { x: snappedX, y: mouseY, candleIndex } : null;
     }
 
-    function beginMovingLineSnapshot(line, mouseX, mouseY, chartHeight) {
-        if (!line || line.type !== 'finite' || !line.start || !line.end) {
-            chart.movingLineSnapshot = null;
-            return;
-        }
+    // A drag moves every selected drawing; each finite one keeps its own
+    // starting point so the whole set moves by the same amount.
+    function beginMovingSelectionSnapshot(mouseX, mouseY, chartHeight) {
+        chart.movingLineSnapshots = new Map();
+        getSelectedLines(chart).forEach(line => beginMovingLineSnapshot(line, mouseX, mouseY, chartHeight));
+    }
 
-        chart.movingLineSnapshot = {
+    function beginMovingLineSnapshot(line, mouseX, mouseY, chartHeight) {
+        if (!line || line.type !== 'finite' || !line.start || !line.end) return;
+        if (!chart.movingLineSnapshots) chart.movingLineSnapshots = new Map();
+        chart.movingLineSnapshots.set(line, {
             mouseX,
             startPrice: yToPrice(mouseY, chartHeight, view, options.scaleType),
             start: {
@@ -1378,7 +1403,7 @@ export function initEvents(chart) {
                 x: getDrawingPointX(chart, line.end),
                 y: line.end.y,
             },
-        };
+        });
     }
 
     function scheduleTouchCrosshairHold(point, chartHeight) {
@@ -1410,12 +1435,19 @@ export function initEvents(chart) {
     }
 
     function moveSelectedDrawing(mouseX, mouseY, chartHeight) {
-        const line = lines[chart.selectedLineIndex];
-        if (!line || line.locked) {
+        const primary = lines[chart.selectedLineIndex];
+        if (!primary || primary.locked) {
             chart.isMovingLine = false;
             return;
         }
+        getSelectedLines(chart)
+            .filter(line => !line.locked)
+            .forEach(line => moveDrawingBy(line, mouseX, mouseY, chartHeight));
+        chart.lastMouseX = mouseX;
+        chart.lastMouseY = mouseY;
+    }
 
+    function moveDrawingBy(line, mouseX, mouseY, chartHeight) {
         const candleWidth = chart.getCandleWidth();
         const spacing = chart.getBarSpacing();
         const dx = (mouseX - chart.lastMouseX) / (candleWidth + spacing);
@@ -1425,8 +1457,8 @@ export function initEvents(chart) {
         const logMoveRatio = currentPrice / Math.max(previousPrice, 1e-10);
 
         if (line.type === 'finite' && line.start && line.end) {
-            if (!chart.movingLineSnapshot) beginMovingLineSnapshot(line, chart.lastMouseX, chart.lastMouseY, chartHeight);
-            const snapshot = chart.movingLineSnapshot;
+            if (!chart.movingLineSnapshots?.has(line)) beginMovingLineSnapshot(line, chart.lastMouseX, chart.lastMouseY, chartHeight);
+            const snapshot = chart.movingLineSnapshots?.get(line);
             const startX = snapshot?.start.x ?? getDrawingPointX(chart, line.start);
             const endX = snapshot?.end.x ?? getDrawingPointX(chart, line.end);
             const rawDx = snapshot
@@ -1467,9 +1499,6 @@ export function initEvents(chart) {
             delete line.point2.time;
             markDrawingDragChanged(chart);
         }
-
-        chart.lastMouseX = mouseX;
-        chart.lastMouseY = mouseY;
     }
 
     function beginTouchDrawingDrag(target) {
@@ -1489,7 +1518,7 @@ export function initEvents(chart) {
                 chart.activeLineHandle = target.key;
             } else {
                 chart.isMovingLine = true;
-                beginMovingLineSnapshot(line, chart.lastMouseX, chart.lastMouseY, canvas.offsetHeight - TIME_AXIS_HEIGHT);
+                beginMovingSelectionSnapshot(chart.lastMouseX, chart.lastMouseY, canvas.offsetHeight - TIME_AXIS_HEIGHT);
             }
             chart.touchDragFeedbackUntil = performance.now() + 260;
             navigator.vibrate?.(8);
@@ -1878,6 +1907,18 @@ export function initEvents(chart) {
         }
 
         if (mouseX <= width - AXIS_MARGIN && mouseY <= height) {
+            // Shift-click adds a drawing to the selection, or takes it out.
+            if (e.shiftKey && !isDrawingAnyTool() && !chart.linesLocked) {
+                const hit = findDrawingAt(mouseX, mouseY, width, height);
+                if (hit !== -1) {
+                    toggleInSelection(chart, hit);
+                    chart.activeLineHandle = null;
+                    chart.isMovingLine = false;
+                    syncLineToolbar(chart);
+                    chart.render();
+                    return;
+                }
+            }
             const candleWidth = chart.getCandleWidth();
             const spacing = chart.getBarSpacing();
             const selectedHandle = findLineHandleAt(chart, mouseX, mouseY, height);
@@ -1894,10 +1935,15 @@ export function initEvents(chart) {
 
             const closestLineIndex = findDrawingAt(mouseX, mouseY, width, height);
             if (closestLineIndex !== -1 && !isDrawingAnyTool()) {
-                chart.selectedLineIndex = closestLineIndex;
+                // Pressing on any drawing of a multi-selection drags the whole set;
+                // pressing on anything else selects just that drawing.
+                const selection = getSelectedLines(chart);
+                if (!(selection.length > 1 && selection.includes(lines[closestLineIndex]))) {
+                    chart.selectedLineIndex = closestLineIndex;
+                }
                 chart.isMovingLine = !lines[closestLineIndex]?.locked;
                 if (chart.isMovingLine) {
-                    beginMovingLineSnapshot(lines[closestLineIndex], mouseX, mouseY, height);
+                    beginMovingSelectionSnapshot(mouseX, mouseY, height);
                     beginDrawingDragHistory(chart);
                 }
                 syncLineToolbar(chart);

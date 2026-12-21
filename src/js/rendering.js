@@ -759,17 +759,32 @@ function easedDrawingAlpha(chart, line, target, now = performance.now()) {
     return fade.value;
 }
 
+// The selected drawings: the primary one (selectedLineIndex, which carries the
+// toolbar) first, then any shift-clicked onto it. The extras are kept against the
+// primary they were added to, so anything that selects some other drawing, or
+// nothing, drops them without having to know they exist.
+export function getSelectedLines(chart) {
+    const primary = chart.selectedLineIndex >= 0 ? chart.lines?.[chart.selectedLineIndex] : null;
+    if (!primary) return [];
+    const multi = chart.multiSelection;
+    if (!multi || multi.primary !== primary) return [primary];
+    return [primary, ...multi.extras.filter(line => line !== primary && chart.lines.includes(line))];
+}
+
 export function getPickedGroup(chart) {
-    const index = chart.selectedLineIndex;
-    const line = index >= 0 ? chart.lines?.[index] : null;
-    if (!line) return null;
-    return { index, groupId: line.groupId || null };
+    const selected = getSelectedLines(chart);
+    if (!selected.length) return null;
+    return {
+        lines: new Set(selected),
+        groupIds: new Set(selected.map(line => line.groupId).filter(Boolean)),
+    };
 }
 
 export function isPickedDrawing(chart, index, picked = getPickedGroup(chart)) {
     if (!picked) return true;
-    if (index === picked.index) return true;
-    return !!picked.groupId && chart.lines?.[index]?.groupId === picked.groupId;
+    const line = chart.lines?.[index];
+    if (!line) return false;
+    return picked.lines.has(line) || (!!line.groupId && picked.groupIds.has(line.groupId));
 }
 
 function drawHandle(ctx, chart, x, y, chartWidth, chartHeight) {
@@ -853,8 +868,9 @@ export function renderLines(ctx, lines, selectedLineIndex, chart, width, height,
         }
         if (chart.isLineHidden(line)) return;
         const onTop = line.type === 'measure';
+        const isSelected = !!picked?.lines.has(line);
         if (layer === 'over' && !onTop) {
-            if (index === selectedLineIndex) {
+            if (isSelected) {
                 try {
                     renderSelectionHandles(ctx, line, chart, chartWidth, chartHeight, slotWidth);
                 } catch (e) {
@@ -864,12 +880,11 @@ export function renderLines(ctx, lines, selectedLineIndex, chart, width, height,
             return;
         }
         if (layer === 'under' && onTop) return;
-        if (index !== selectedLineIndex && index !== chart.editingLineTextIndex
+        if (!isSelected && index !== chart.editingLineTextIndex
             && isDrawingOffscreen(chart, line, chartWidth, chartHeight, slotWidth)) return;
         ctx.save();
         if (!onTop) ctx.globalAlpha *= easedDrawingAlpha(chart, line, isPickedDrawing(chart, index, picked) ? 1 : UNPICKED_ALPHA);
         try {
-            const isSelected = index === selectedLineIndex;
             if (line.type === 'fibonacci') {
                 renderFibonacci(ctx, line, isSelected, chart, chartWidth, chartHeight, slotWidth);
                 return;
