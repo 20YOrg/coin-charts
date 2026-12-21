@@ -1,0 +1,23 @@
+name: Server autodeploy alert
+
+# Started by /usr/local/bin/coin-charts-autodeploy.sh on the Coolify server
+# when it has failed to deploy coin-charts for over an hour. This run fails
+# on purpose so GitHub emails about it.
+
+on:
+  repository_dispatch:
+    types: [autodeploy-failed]
+
+permissions: {}
+
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report the server's error
+        env:
+          MESSAGE: ${{ github.event.client_payload.message }}
+          SINCE: ${{ github.event.client_payload.since }}
+        run: |
+          echo "::error title=Coolify server could not deploy coin-charts::Failing since ${SINCE:-unknown}. Last error: ${MESSAGE:-none given}. Logs: ssh vps 'journalctl -t coin-charts-autodeploy -n 20'"
+          exit 1
