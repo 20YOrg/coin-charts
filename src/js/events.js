@@ -2,6 +2,9 @@ import { openMAModal } from './modal.js';
 import { getShapeCorners, getSelectedLines } from './rendering.js';
 import { getLinePoints, getDrawingPointX, distanceToLineSegment, priceToY, yToPrice, toIntervalKey, parseIntervalSpec, isSubDailySpec, AXIS_MARGIN, TIME_AXIS_HEIGHT, normalizeDrawing, SHAPE_TYPES, createAlarmId, ALARM_DIRECTIONS, ALARM_STATES } from './utils.js';
 
+// How far a finger may wander, in px, and still count as a tap.
+const TOUCH_TAP_SLOP = 9;
+
 const ALARM_LINE_COLOR = '#f59e0b';
 
 // Amber + dashed is written onto the line at creation time rather than forced at
@@ -337,7 +340,8 @@ function finishDrawingDragHistory(chart) {
 function syncLineToolbar(chart) {
     const toolbar = document.getElementById('line-toolbar');
     if (!toolbar) return;
-    const line = selectedLine(chart);
+    // Locked drawings can be picked out but not edited, so no edit bar for them.
+    const line = chart.linesLocked ? null : selectedLine(chart);
     const canPaste = !!chart.copiedDrawing;
     toolbar.hidden = !line && !canPaste;
     toolbar.classList.toggle('paste-only-mode', !line && canPaste);
@@ -400,7 +404,7 @@ function syncAlarmControls(line) {
 // to the one line it is on, so that passes primaryOnly.
 function mutateSelectedLine(chart, updater, { primaryOnly = false } = {}) {
     const line = selectedLine(chart);
-    if (!line) return;
+    if (!line || chart.linesLocked) return;
     const before = captureDrawingState(chart);
     (primaryOnly ? [line] : getSelectedLines(chart)).forEach(target => updater(target));
     pushDrawingHistory(chart, before);
@@ -410,7 +414,7 @@ function mutateSelectedLine(chart, updater, { primaryOnly = false } = {}) {
 
 function mutateSelectedAlarm(chart, updater) {
     const line = selectedLine(chart);
-    if (!line?.alarm) return;
+    if (!line?.alarm || chart.linesLocked) return;
     mutateSelectedLine(chart, target => updater(target.alarm, target), { primaryOnly: true });
     chart.emitAlarmChange('update', line);
 }
@@ -427,7 +431,7 @@ function toggleInSelection(chart, index) {
 }
 
 function deleteSelectedLine(chart) {
-    if (chart.selectedLineIndex === -1) return;
+    if (chart.selectedLineIndex === -1 || chart.linesLocked) return;
     const before = captureDrawingState(chart);
     const doomed = getSelectedLines(chart);
     // Spliced in place: the host holds on to this array.
@@ -1190,7 +1194,6 @@ export function initEvents(chart) {
         const spacing = chart.getBarSpacing();
         let minDistance = Infinity;
         let closestLineIndex = -1;
-        if (chart.linesLocked) return closestLineIndex;
 
         chart.lines.forEach((line, index) => {
             if (!line || (!line.start && !line.point1) || chart.isLineHidden(line)) return;
@@ -1339,6 +1342,7 @@ export function initEvents(chart) {
     }
 
     function cutSelectedDrawing() {
+        if (chart.linesLocked) return;
         const selected = getSelectedLines(chart);
         const drawings = selected.map(cloneDrawing);
         if (!drawings.length || !drawings.every(Boolean)) return;
@@ -1637,7 +1641,10 @@ export function initEvents(chart) {
             if (lineHandle) {
                 scheduleTouchDrawingHold({ kind: 'handle', lineIndex: lineHandle.lineIndex, key: lineHandle.key });
             } else {
-                const closestLineIndex = findDrawingAt(point.x, point.y, width, height, getLineHitRadius(chart) + 10);
+                // Locked: holding brings up the crosshair, there is nothing to drag.
+                const closestLineIndex = chart.linesLocked
+                    ? -1
+                    : findDrawingAt(point.x, point.y, width, height, getLineHitRadius(chart) + 10);
                 if (closestLineIndex !== -1) {
                     scheduleTouchDrawingHold({ kind: 'line', lineIndex: closestLineIndex });
                 } else {
@@ -1672,7 +1679,11 @@ export function initEvents(chart) {
         const point = getTouchPoint(e.touches[0], rect);
         const dx = point.x - chart.lastMouseX;
         const dy = point.y - chart.lastMouseY;
-        if (Math.hypot(dx, dy) > 3) chart.touchMoved = true;
+        // Measured from where the finger landed: a real tap wobbles several px, and
+        // counting that as a pan would swallow the tap.
+        const crossedTapSlop = !chart.touchMoved
+            && Math.hypot(point.x - chart.touchStartX, point.y - chart.touchStartY) > TOUCH_TAP_SLOP;
+        if (crossedTapSlop) chart.touchMoved = true;
         if (chart.touchHoldTimer && Math.hypot(point.x - chart.touchStartX, point.y - chart.touchStartY) > 9) {
             if (chart.touchHoldTarget?.lineIndex === chart.selectedLineIndex && Math.hypot(point.x - chart.touchStartX, point.y - chart.touchStartY) <= 16) {
                 chart.lastMouseX = point.x;
@@ -1724,6 +1735,12 @@ export function initEvents(chart) {
             const clampedDx = Math.sign(dx) * Math.min(36, Math.abs(dx));
             chart.zoomTimeAt(width - AXIS_MARGIN, Math.exp(-clampedDx * 0.0032));
             chart.requestRender();
+        } else if (!chart.touchMoved) {
+            // Still a tap as far as we can tell; the chart holds still under it.
+            return;
+        } else if (crossedTapSlop) {
+            // The pan starts from here, so the chart does not jump by the slop.
+            chart.touchLastTime = performance.now();
         } else {
             const panX = dx * 0.72;
             view.offsetX += panX;
@@ -1857,7 +1874,7 @@ export function initEvents(chart) {
                 }
                 const closestLineIndex = findDrawingAt(chart.lastMouseX, chart.lastMouseY, width, chartHeight, getLineHitRadius(chart) + 8);
                 chart.selectedLineIndex = closestLineIndex;
-                chart.hoveredLineIndex = closestLineIndex;
+                chart.hoveredLineIndex = chart.linesLocked ? -1 : closestLineIndex;
                 chart.activeLineHandle = null;
                 chart.isMovingLine = false;
                 syncLineToolbar(chart);
@@ -1892,6 +1909,7 @@ export function initEvents(chart) {
         if (e.button !== 0) return;
         stopInertia(chart);
         closeLineMenus();
+        chart.lockedPress = null;
         const rect = canvas.getBoundingClientRect();
         const mouseX = e.clientX - rect.left;
         const mouseY = e.clientY - rect.top;
@@ -1951,6 +1969,19 @@ export function initEvents(chart) {
             }
 
             const closestLineIndex = findDrawingAt(mouseX, mouseY, width, height);
+            if (closestLineIndex !== -1 && !isDrawingAnyTool() && chart.linesLocked) {
+                // Locked: dragging pans the chart as if the drawing were not there;
+                // letting go without moving picks it out (see mouseup).
+                chart.lockedPress = { lineIndex: closestLineIndex, x: e.clientX, y: e.clientY };
+                updateMouseCrosshair(mouseX, mouseY, height);
+                chart.isDragging = true;
+                chart.snapPoint = null;
+                chart.lastMouseX = mouseX;
+                chart.lastMouseY = mouseY;
+                chart.lastDragTime = performance.now();
+                chart.render();
+                return;
+            }
             if (closestLineIndex !== -1 && !isDrawingAnyTool()) {
                 // Pressing on any drawing of a multi-selection drags the whole set;
                 // pressing on anything else selects just that drawing.
@@ -2211,7 +2242,7 @@ export function initEvents(chart) {
                     ? lineHandle.lineIndex
                     : textHitBeforeLineCheck
                         ? textHitBeforeLineCheck.lineIndex
-                        : hoveredLineIndex;
+                        : chart.linesLocked ? -1 : hoveredLineIndex;
                 const textHit = findLineTextAt(chart, mouseX, mouseY, width, chartHeight);
             canvas.style.cursor = textHit ? 'text' : lineHandle ? 'grab' : isNearLine ? 'pointer' : 'default';
             }
@@ -2224,7 +2255,14 @@ export function initEvents(chart) {
 
     document.addEventListener('mouseup', (e) => {
         if (e.button === 0) {
-            const shouldInertia = chart.isDragging && !chart.isMovingLine && !chart.activeLineHandle && !chart.isResizingX && !chart.isResizingY;
+            const press = chart.lockedPress;
+            chart.lockedPress = null;
+            const pickedLocked = !!press && chart.linesLocked && Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 3;
+            if (pickedLocked) {
+                chart.selectedLineIndex = press.lineIndex;
+                chart.requestRender();
+            }
+            const shouldInertia = !pickedLocked && chart.isDragging && !chart.isMovingLine && !chart.activeLineHandle && !chart.isResizingX && !chart.isResizingY;
             const chartHeight = canvas.offsetHeight - TIME_AXIS_HEIGHT;
             finalizeSelectedDrawingTimes();
             finishDrawingDragHistory(chart);

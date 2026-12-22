@@ -868,7 +868,8 @@ export function renderLines(ctx, lines, selectedLineIndex, chart, width, height,
         }
         if (chart.isLineHidden(line)) return;
         const onTop = line.type === 'measure';
-        const isSelected = !!picked?.lines.has(line);
+        // Locked: its group still stands out, but no handles or halo inviting a drag.
+        const isSelected = !chart.linesLocked && !!picked?.lines.has(line);
         if (layer === 'over' && !onTop) {
             if (isSelected) {
                 try {
