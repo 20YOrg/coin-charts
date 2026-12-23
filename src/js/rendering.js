@@ -376,7 +376,7 @@ function renderShape(ctx, line, isSelected, chart, chartHeight, slotWidth) {
     ctx.setLineDash([]);
 
     // Text sits in the middle of the shape (events.js places its hit box there too).
-    const showText = index >= 0 && (line.text || index === chart.hoveredLineIndex || index === chart.editingLineTextIndex);
+    const showText = index >= 0 && (line.text || invitesText(chart, index) || index === chart.editingLineTextIndex);
     if (showText) {
         const label = line.text || (index === chart.editingLineTextIndex ? '' : '+ Add text');
         const textSize = line.textSize || 12;
@@ -412,6 +412,12 @@ function applyLineStyle(ctx, line) {
     ctx.lineWidth = line.width || 2;
     if (line.style === 'dashed') ctx.setLineDash([8, 5]);
     if (line.style === 'dotted') ctx.setLineDash([2, 5]);
+}
+
+// Hovering offers "+ Add text", except when the drawings are locked: the halo
+// still says the line can be clicked, but there is nothing to edit.
+function invitesText(chart, index) {
+    return index === chart.hoveredLineIndex && !chart.linesLocked;
 }
 
 function strokeInteractionHalo(ctx, color, lineWidth, isStrong = false) {
@@ -534,7 +540,7 @@ function renderAxisLine(ctx, line, isSelected, chart, chartWidth, chartHeight, s
         ctx.stroke();
     }
     const showText = labelPoint
-        && (line.text || lineIndex === chart.hoveredLineIndex || lineIndex === chart.editingLineTextIndex);
+        && (line.text || invitesText(chart, lineIndex) || lineIndex === chart.editingLineTextIndex);
     if (showText) {
         const label = line.text || (lineIndex === chart.editingLineTextIndex ? '' : '+ Add text');
         const textSize = line.textSize || 12;
@@ -932,7 +938,7 @@ export function renderLines(ctx, lines, selectedLineIndex, chart, width, height,
             ctx.stroke();
             ctx.setLineDash([]);
 
-            const showLineText = (line.text || index === chart.hoveredLineIndex || index === chart.editingLineTextIndex)
+            const showLineText = (line.text || invitesText(chart, index) || index === chart.editingLineTextIndex)
                 && points.length >= 2;
             if (showLineText) {
                 const midIndex = Math.floor(points.length / 2);

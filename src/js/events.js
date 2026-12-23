@@ -2242,7 +2242,7 @@ export function initEvents(chart) {
                     ? lineHandle.lineIndex
                     : textHitBeforeLineCheck
                         ? textHitBeforeLineCheck.lineIndex
-                        : chart.linesLocked ? -1 : hoveredLineIndex;
+                        : hoveredLineIndex;
                 const textHit = findLineTextAt(chart, mouseX, mouseY, width, chartHeight);
             canvas.style.cursor = textHit ? 'text' : lineHandle ? 'grab' : isNearLine ? 'pointer' : 'default';
             }
