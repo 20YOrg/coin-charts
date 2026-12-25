@@ -332,12 +332,18 @@ canvas {
     touch-action: none;
 }
 
+/* On a plate of its own: the figures are in the candles' colours, and
+   unreadable straight on top of them. */
 #ohlc-info {
     position: absolute;
-    left: 10px;
-    top: 10px;
+    left: 6px;
+    top: 6px;
     z-index: 12;
-    max-width: calc(100% - 168px);
+    box-sizing: border-box;
+    max-width: calc(100% - 164px);
+    padding: 3px 7px;
+    background: var(--tv-elevated-bg);
+    border-radius: 4px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
