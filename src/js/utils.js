@@ -1,4 +1,12 @@
-export const AXIS_MARGIN = 74;
+// The width of the price axis. Wide screens keep the default; on a phone the chart
+// fits it to its own labels (see Chart.updateAxisMargin). An exported `let` is a
+// live binding, so every module that imports it reads the current width. Hosts
+// must read it off the module each time too, not copy it once.
+export const DEFAULT_AXIS_MARGIN = 74;
+export let AXIS_MARGIN = DEFAULT_AXIS_MARGIN;
+export function setAxisMargin(width) {
+    AXIS_MARGIN = width;
+}
 export const TIME_AXIS_HEIGHT = 24;
 export const LABEL_MARGIN = 30;
 export const CANDLE_SPACING = 2;

@@ -1,10 +1,10 @@
 import { DataManager } from './data-manager.js';
 import { initEvents, createAlarmDrawing } from './events.js';
-import { renderGrid, renderCandles, renderCrosshair, renderCrosshairAxisLabels, renderDrawingFeedback, renderLines, renderLineAxisLabels } from './rendering.js';
+import { AXIS_LABEL, AXIS_LABEL_WIDE, drawAxisPill, renderGrid, renderCandles, renderCrosshair, renderCrosshairAxisLabels, renderDrawingFeedback, renderLines, renderLineAxisLabels } from './rendering.js';
 import { renderIndicators, getBollingerPoints, renderBollingerFill, renderBollingerLines } from './indicators.js';
 import { renderPriceProfile, hitPriceProfile } from './profile.js';
 import { renderPriceBands, hitPriceBands } from './bands.js';
-import { priceToY, yToPrice, formatDate, parseDateUTC, toISODate, toIntervalKey, addMonthsClamped, generateMonthTicks, parseIntervalSpec, isSubDailySpec, formatTimeOfDay, DAY_MS, AXIS_MARGIN, TIME_AXIS_HEIGHT, CANDLE_SPACING, normalizeDrawing, groupParallelDrawings, ALARM_STATES } from './utils.js';
+import { priceToY, yToPrice, formatDate, parseDateUTC, toISODate, toIntervalKey, addMonthsClamped, generateMonthTicks, parseIntervalSpec, isSubDailySpec, formatTimeOfDay, DAY_MS, AXIS_MARGIN, DEFAULT_AXIS_MARGIN, setAxisMargin, TIME_AXIS_HEIGHT, CANDLE_SPACING, normalizeDrawing, groupParallelDrawings, ALARM_STATES } from './utils.js';
 
 const DRAWINGS_STORAGE_KEY = 'coin-charts:btc-usd:drawings:v1';
 const LINES_LOCKED_STORAGE_KEY = 'coin-charts:lines-locked';
@@ -155,6 +155,8 @@ export class Chart {
         this.drawingDragChanged = false;
         this.renderQueued = false;
         this.resizeFrame = 0;
+        // What the phone axis was last fitted to; see updateAxisMargin().
+        this.axisFit = null;
         this.inertiaFrame = null;
         this.dragVelocityX = 0;
         this.dragVelocityY = 0;
@@ -178,6 +180,7 @@ export class Chart {
         this.setAutoScaleY(true);
         this.view.priceStep = null;
         this.view.timeRange = null;
+        this.axisFit = null;
         this.scrollToLatest();
         this.render();
         return this.dataManager.data.length > 0;
@@ -483,6 +486,7 @@ export class Chart {
     }
 
     scrollToLatest() {
+        this.updateAxisMargin();
         const width = this.canvas.offsetWidth;
         const chartWidth = width - AXIS_MARGIN;
         const lastIndex = this.dataManager.data.length - 1;
@@ -568,7 +572,10 @@ export class Chart {
     zoomTimeAt(anchorX, zoomFactor) {
         const oldSlotWidth = this.getSlotWidth();
         const chartX = (anchorX - this.view.offsetX) / oldSlotWidth;
-        this.view.scaleX = Math.min(80, Math.max(0.0008, this.view.scaleX * zoomFactor));
+        // Stop where the candles stop shrinking, or zooming back in would first have
+        // to undo steps that never showed.
+        const minScale = this.getMinSlotWidth() / (this.options.candleWidth + CANDLE_SPACING);
+        this.view.scaleX = Math.min(80, Math.max(minScale, this.view.scaleX * zoomFactor));
         const newSlotWidth = this.getSlotWidth();
         this.view.offsetX = anchorX - chartX * newSlotWidth;
         this.clearTimeRange();
@@ -643,6 +650,7 @@ export class Chart {
         if (this.canvas.width !== bitmapWidth) this.canvas.width = bitmapWidth;
         if (this.canvas.height !== bitmapHeight) this.canvas.height = bitmapHeight;
         this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        this.updateAxisMargin();
         if (this.view.timeRange) {
             const startIndex = this.getIndexAtOrAfter(this.view.timeRange.startDate);
             const endIndex = this.getIndexAtOrBefore(this.view.timeRange.endDate);
@@ -681,12 +689,24 @@ export class Chart {
         this.view.offsetX = Math.min(maxOffsetX, Math.max(minOffsetX, this.view.offsetX));
     }
 
+    // How far zooming out can squeeze a candle and its gap. A long series on a phone
+    // (6000 days in 320px) needs less than the usual 0.1px to show all of it, so the
+    // limit drops just far enough for the whole series to fit, and no further.
+    getMinSlotWidth() {
+        const count = this.dataManager.data.length;
+        const availableWidth = Math.max(1, this.canvas.offsetWidth - AXIS_MARGIN - 24);
+        return count ? Math.min(0.1, availableWidth / count) : 0.1;
+    }
+
     getCandleWidth(scaleX = this.view.scaleX) {
-        return Math.max(0.08, this.options.candleWidth * scaleX);
+        const width = this.options.candleWidth * scaleX;
+        return width >= 0.08 ? width : Math.max(this.getMinSlotWidth() * 0.8, width);
     }
 
     getBarSpacing(scaleX = this.view.scaleX) {
-        return scaleX >= 1 ? CANDLE_SPACING : Math.max(0.02, CANDLE_SPACING * scaleX);
+        if (scaleX >= 1) return CANDLE_SPACING;
+        const spacing = CANDLE_SPACING * scaleX;
+        return spacing >= 0.02 ? spacing : Math.max(this.getMinSlotWidth() * 0.2, spacing);
     }
 
     getSlotWidth(scaleX = this.view.scaleX) {
@@ -736,9 +756,9 @@ export class Chart {
         const width = this.canvas.offsetWidth;
         const availableWidth = Math.max(1, width - AXIS_MARGIN - 24);
         const candleCount = Math.max(1, endIndex - startIndex + 1);
-        const slotWidth = Math.max(0.02, availableWidth / candleCount);
+        const slotWidth = availableWidth / candleCount;
 
-        this.view.scaleX = Math.max(0.0008, slotWidth / (this.options.candleWidth + CANDLE_SPACING));
+        this.view.scaleX = Math.max(0.00001, slotWidth / (this.options.candleWidth + CANDLE_SPACING));
         const actualSlotWidth = this.getSlotWidth();
         this.view.offsetX = 12 - startIndex * actualSlotWidth;
         this.view.offsetY = 0;
@@ -944,6 +964,57 @@ export class Chart {
     isCompactViewport() {
         const viewportWidth = window.innerWidth || this.canvas.offsetWidth;
         return Math.min(this.canvas.offsetWidth, viewportWidth) <= 720;
+    }
+
+    // On a phone the price axis is as wide as the prices on it need, not the fixed
+    // width that has to hold the longest price of any coin. Digits are all measured
+    // as zeros, so only a longer price changes the width, never a different one; and
+    // it only grows until the series or the canvas width changes, so panning does
+    // not make the plot twitch. render() passes the ticks and the lines on screen: a
+    // line far off it has no label there, so it must not widen the axis.
+    updateAxisMargin(priceTicks = [], axisLines = []) {
+        const canvasWidth = this.canvas.offsetWidth;
+        let margin = DEFAULT_AXIS_MARGIN;
+        if (this.isCompactViewport()) {
+            const { font, textX, endPad, alarmEndPad, minMargin } = AXIS_LABEL;
+            const data = this.dataManager.data;
+            const last = data[data.length - 1];
+            let fit = this.axisFit;
+            if (!fit || fit.canvasWidth !== canvasWidth) {
+                fit = this.axisFit = { canvasWidth, margin: minMargin, measured: new Set(), first: null, length: 0, close: null };
+            }
+            this.ctx.save();
+            const include = (label, isAlarm = false) => {
+                const shape = label.replace(/[0-9]/g, '0');
+                const key = isAlarm ? `alarm ${shape}` : shape;
+                if (fit.measured.has(key)) return;
+                fit.measured.add(key);
+                this.ctx.font = font;
+                const { width } = this.ctx.measureText(shape);
+                fit.margin = Math.max(fit.margin, Math.ceil(textX + width + (isAlarm ? alarmEndPad : endPad)));
+            };
+            if (last && (fit.first !== data[0] || fit.length !== data.length || fit.close !== last.close)) {
+                fit.first = data[0];
+                fit.length = data.length;
+                fit.close = last.close;
+                // A formatter may drop trailing zeros, so one price can read shorter
+                // than its neighbours. Recent candles show how long they really get.
+                data.slice(-120).forEach(({ high, low, close }) => {
+                    [high, low, close].forEach(price => include(this.formatPriceLabel(price)));
+                });
+            }
+            priceTicks.forEach(({ label }) => include(label));
+            axisLines.forEach(({ line }) => include(this.formatPriceLabel(line.point1.y), Boolean(line.alarm)));
+            this.ctx.restore();
+            margin = Math.min(DEFAULT_AXIS_MARGIN, fit.margin);
+        } else {
+            this.axisFit = null;
+        }
+        if (margin === AXIS_MARGIN) return false;
+        // The plot's right edge moved: keep the same candles against it.
+        this.view.offsetX += AXIS_MARGIN - margin;
+        setAxisMargin(margin);
+        return true;
     }
 
     getNicePriceStep(range, chartHeight) {
@@ -1276,6 +1347,22 @@ export class Chart {
         return drawable;
     }
 
+    // Where the last price and the horizontal lines put their labels on the axis.
+    getAxisLabelYs(chartHeight) {
+        const ys = this.getAxisLines(chartHeight).map(({ y }) => y);
+        const last = this.dataManager.data[this.dataManager.data.length - 1];
+        if (last) ys.push(priceToY(last.close, chartHeight, this.view, this.options.scaleType));
+        return ys;
+    }
+
+    // The horizontal lines, alarms included, that have a label on the axis now.
+    getAxisLines(chartHeight) {
+        return this.lines
+            .filter(line => line?.type === 'horizontal' && line.point1 && !this.isLineHidden(line))
+            .map(line => ({ line, y: priceToY(line.point1.y, chartHeight, this.view, this.options.scaleType) }))
+            .filter(({ y }) => y >= 0 && y <= chartHeight);
+    }
+
     renderLastPriceMarker(chartWidth, chartHeight) {
         const lastCandle = this.dataManager.data[this.dataManager.data.length - 1];
         if (!lastCandle) return;
@@ -1296,6 +1383,15 @@ export class Chart {
         this.ctx.lineTo(chartWidth, Math.round(y) + 0.5);
         this.ctx.stroke();
         this.ctx.setLineDash([]);
+
+        if (this.isCompactViewport()) {
+            drawAxisPill(this.ctx, label, y, chartWidth, chartHeight, {
+                fill: this.options.lastPriceColor,
+                text: this.options.axisLabelText,
+            });
+            this.ctx.restore();
+            return;
+        }
 
         this.ctx.fillStyle = this.options.lastPriceColor;
         this.ctx.strokeStyle = this.options.lastPriceColor;
@@ -1385,6 +1481,8 @@ export class Chart {
         const width = this.canvas.offsetWidth;
         const height = this.canvas.offsetHeight;
         const chartHeight = height - TIME_AXIS_HEIGHT;
+        const priceTicks = this.getPriceTicks(chartHeight);
+        if (this.updateAxisMargin(priceTicks, this.getAxisLines(chartHeight))) this.clampOffsetX();
         const chartWidth = width - AXIS_MARGIN;
         const candleWidth = this.getCandleWidth();
         const spacing = this.getBarSpacing();
@@ -1424,7 +1522,6 @@ export class Chart {
             }
         }
 
-        const priceTicks = this.getPriceTicks(chartHeight);
         const timeTicks = this.getTimeTicks(visibleStartIndex, visibleEndIndex, candleWidth, spacing, chartWidth);
         const isDrawingTool = this.isDrawingLine || this.isDrawingInfiniteLine || this.isDrawingHorizontalLine || this.isDrawingVerticalLine || this.isDrawingFibonacci || this.isDrawingMeasure || this.drawingShape || this.isDrawingAlarm;
 
@@ -1454,12 +1551,18 @@ export class Chart {
         this.ctx.restore();
 
         this.ctx.fillStyle = this.options.axisColor;
-        this.ctx.font = '400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        const isCompact = this.isCompactViewport();
+        const tickX = chartWidth + (isCompact ? AXIS_LABEL.textX : 8);
+        this.ctx.font = isCompact ? AXIS_LABEL.font : '400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
         this.ctx.textAlign = 'left';
         this.ctx.textBaseline = 'middle';
 
+        // A tick half under a label would show cut in two: leave it out instead.
+        const { tickClearance } = isCompact ? AXIS_LABEL : AXIS_LABEL_WIDE;
+        this.axisLabelYs = this.getAxisLabelYs(chartHeight);
         this.getDrawablePriceTicks(priceTicks, chartHeight).forEach(({ y, label }) => {
-            this.ctx.fillText(label, chartWidth + 8, y);
+            if (this.axisLabelYs.some(labelY => Math.abs(labelY - y) < tickClearance)) return;
+            this.ctx.fillText(label, tickX, y);
         });
 
         const timeAxisCenterY = chartHeight + TIME_AXIS_HEIGHT / 2;

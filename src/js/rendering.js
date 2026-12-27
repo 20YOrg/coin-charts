@@ -5,6 +5,75 @@ import { priceToY, yToPrice, formatDate, toIntervalKey, parseDateUTC, formatDura
 const ALARM_COLOR = '#f59e0b';
 const ALARM_TRIGGERED_COLOR = '#6b7280';
 
+// The price axis on a phone: one size of text and one shape of label for ticks,
+// last price, lines, alarms and crosshair. Chart.updateAxisMargin fits the axis
+// width to these, so the numbers live in one place.
+const AXIS_FONT_FAMILY = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+export const AXIS_LABEL = {
+    font: `400 11px ${AXIS_FONT_FAMILY}`,
+    textX: 6,
+    endPad: 3,
+    // Room after an alarm's price for its arrow.
+    alarmEndPad: 13,
+    arrowGap: 3,
+    arrowScale: 0.8,
+    // Still wide enough for a finger to drag the scale.
+    minMargin: 44,
+    height: 20,
+    radius: 3,
+    // How close a tick may come to the middle of a label before it is left out.
+    tickClearance: 16,
+    // Gap between a label and the edge of the screen.
+    inset: 2,
+};
+// The same labels on a wide screen, where the axis keeps its default width.
+export const AXIS_LABEL_WIDE = {
+    font: `400 12px ${AXIS_FONT_FAMILY}`,
+    textX: 8,
+    arrowGap: 5,
+    arrowScale: 1,
+    height: 24,
+    radius: 3,
+    tickClearance: 18,
+    // As wide as the last price label.
+    inset: 4,
+};
+
+export function drawAxisPill(ctx, label, y, chartWidth, chartHeight, { fill, text, stroke = null, arrow = null, size = AXIS_LABEL }) {
+    const { font, textX, arrowGap, arrowScale, height, radius, inset } = size;
+    const top = Math.round(Math.max(1, Math.min(chartHeight - height - 1, y - height / 2)));
+    const width = AXIS_MARGIN - inset;
+    const centerY = top + height / 2;
+    ctx.setLineDash([]);
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.roundRect(chartWidth, top, width, height, radius);
+    ctx.fill();
+    if (stroke) {
+        // Half a pixel in, so the outline is inside the same box as a filled label.
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(chartWidth + 0.5, top + 0.5, width - 1, height - 1, radius);
+        ctx.stroke();
+    }
+    // Every price starts on the same line as the ticks and in the same font, so the
+    // digits line up down the axis. An alarm's arrow follows close behind its price.
+    ctx.fillStyle = text;
+    ctx.font = font;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    // The width limit squeezes a price too long for the axis instead of cutting it.
+    const arrowHalf = 3.2 * arrowScale;
+    const room = width - textX - (arrow ? arrowHalf * 2 + 4 : 1);
+    ctx.fillText(label, chartWidth + textX, centerY, room);
+    if (arrow) {
+        const textEnd = textX + Math.min(room, ctx.measureText(label).width);
+        const arrowX = Math.min(textEnd + arrowGap + arrowHalf, width - arrowHalf - 2.5);
+        drawAlarmArrow(ctx, chartWidth + arrowX, centerY, arrow, text, arrowScale);
+    }
+}
+
 function alarmColor(alarm) {
     return alarm?.state === 'triggered' ? ALARM_TRIGGERED_COLOR : ALARM_COLOR;
 }
@@ -185,40 +254,19 @@ function getDateForChartX(chart, x, slotWidth) {
 }
 
 // The price axis is where the eye already is, so this label carries the whole
-// identity of an alarm: amber pill, bell, direction arrow, price.
+// identity of an alarm: amber outline, direction arrow, price.
 function drawPriceAxisLabel(ctx, price, y, chartWidth, chartHeight, chart, alarm = null) {
     if (!Number.isFinite(price) || !Number.isFinite(y) || y < 0 || y > chartHeight) return;
-    const labelHeight = 24;
-    const labelY = Math.round(Math.max(1, Math.min(chartHeight - labelHeight - 1, y - labelHeight / 2)));
 
-    if (alarm) {
-        const triggered = alarm.state === 'triggered';
-        const foreground = triggered ? '#ffffff' : '#1f2430';
-        const centerY = labelY + labelHeight / 2;
-        ctx.save();
-        if (alarm.state === 'paused') ctx.globalAlpha = 0.5;
-        ctx.fillStyle = triggered ? ALARM_TRIGGERED_COLOR : ALARM_COLOR;
-        ctx.fillRect(chartWidth, labelY, AXIS_MARGIN, labelHeight);
-        drawBellGlyph(ctx, chartWidth + 9, centerY, foreground, 0.85, !triggered);
-        if (alarm.state === 'paused') drawBellSlash(ctx, chartWidth + 9, centerY, foreground, 0.85);
-        drawAlarmArrow(ctx, chartWidth + 19, centerY, alarm.direction, foreground, 0.95);
-        ctx.fillStyle = foreground;
-        ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(formatAxisPrice(price, chart), chartWidth + 25, centerY);
-        ctx.restore();
-        return;
-    }
-
+    // An alarm is outlined, not filled: the bell is already on the line, and the
+    // last price stays the one solid block of colour on the axis.
+    const size = chart.isCompactViewport() ? AXIS_LABEL : AXIS_LABEL_WIDE;
+    const color = alarm?.state === 'triggered' ? '#9ca3af' : ALARM_COLOR;
     ctx.save();
-    ctx.fillStyle = ctx.chartOptions?.axisLabelBackground || '#131722';
-    ctx.fillRect(chartWidth, labelY, AXIS_MARGIN, labelHeight);
-    ctx.fillStyle = ctx.chartOptions?.axisLabelText || '#ffffff';
-    ctx.font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(formatAxisPrice(price, chart), chartWidth + 8, labelY + labelHeight / 2);
+    if (alarm?.state === 'paused') ctx.globalAlpha = 0.5;
+    drawAxisPill(ctx, formatAxisPrice(price, chart), y, chartWidth, chartHeight, alarm
+        ? { fill: chart.options.background, stroke: color, text: color, arrow: alarm.direction, size }
+        : { fill: chart.options.axisLabelBackground, text: chart.options.axisLabelText, size });
     ctx.restore();
 }
 
@@ -648,13 +696,41 @@ export function renderGrid(ctx, options, data, view, width, height, candleWidth,
     ctx.setLineDash([]);
 }
 
+// A whole history on a phone puts twenty candles in a pixel, and drawing each one
+// makes panning stutter. Below the usual 0.1px a candle, neighbours are drawn as
+// one, a quarter of a pixel apart, keeping every high and low.
+const CROWDED_SLOT = 0.1;
+const MERGED_SLOT = 0.25;
+
+export function mergeCrowdedCandles(data, startIndex, endIndex, slotWidth) {
+    const size = slotWidth < CROWDED_SLOT ? Math.max(1, Math.floor(MERGED_SLOT / slotWidth)) : 1;
+    const merged = [];
+    // Groups start at multiples of `size`, so they do not reshuffle while panning.
+    let index = startIndex;
+    while (index < endIndex) {
+        const next = Math.min(endIndex, (Math.floor(index / size) + 1) * size);
+        let { high, low } = data[index];
+        for (let i = index + 1; i < next; i++) {
+            high = Math.max(high, data[i].high);
+            low = Math.min(low, data[i].low);
+        }
+        merged.push({ index, high, low, open: data[index].open, close: data[next - 1].close });
+        index = next;
+    }
+    return merged;
+}
+
 export function renderCandles(ctx, options, data, view, width, height, candleWidth, spacing) {
     const chartHeight = height - TIME_AXIS_HEIGHT;
     const startIndex = Math.max(0, Math.floor(-view.offsetX / (candleWidth + spacing)));
     const endIndex = Math.min(data.length, Math.ceil((width - AXIS_MARGIN - view.offsetX) / (candleWidth + spacing)));
 
-    data.slice(startIndex, endIndex).forEach((candle, i) => {
-        const trueIndex = startIndex + i;
+    const slotWidth = candleWidth + spacing;
+    const candles = slotWidth < CROWDED_SLOT
+        ? mergeCrowdedCandles(data, startIndex, endIndex, slotWidth)
+        : data.slice(startIndex, endIndex);
+    candles.forEach((candle, i) => {
+        const trueIndex = candle.index ?? startIndex + i;
         const x = (trueIndex * (candleWidth + spacing) + view.offsetX);
         if (x < -candleWidth || x > width - AXIS_MARGIN) return;
 
@@ -711,16 +787,16 @@ export function renderCrosshairAxisLabels(ctx, crosshair, showCrosshair, isDrawi
 
     const priceText = formatAxisPrice(price, chart);
     const labelHeight = 24;
-    const labelWidth = AXIS_MARGIN;
-    const labelY = Math.round(Math.max(1, Math.min(chartHeight - labelHeight - 1, y - labelHeight / 2)));
 
-    ctx.fillStyle = options.axisLabelBackground;
-    ctx.fillRect(chartWidth, labelY, labelWidth, labelHeight);
-    ctx.fillStyle = options.axisLabelText;
+    drawAxisPill(ctx, priceText, y, chartWidth, chartHeight, {
+        fill: options.axisLabelBackground,
+        text: options.axisLabelText,
+        size: chart?.isCompactViewport?.() ? AXIS_LABEL : AXIS_LABEL_WIDE,
+    });
+
+    // The date under the plot looks the same at every size.
     ctx.font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(priceText, chartWidth + 8, labelY + labelHeight / 2);
 
     const date = chart?.getDateForIndex?.(candleIndex);
     const timeText = data[candleIndex]?.time
