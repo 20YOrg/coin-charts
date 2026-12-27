@@ -1,6 +1,6 @@
 import { DataManager } from './data-manager.js';
 import { initEvents, createAlarmDrawing } from './events.js';
-import { AXIS_LABEL, AXIS_LABEL_WIDE, drawAxisPill, renderGrid, renderCandles, renderCrosshair, renderCrosshairAxisLabels, renderDrawingFeedback, renderLines, renderLineAxisLabels } from './rendering.js';
+import { AXIS_LABEL, AXIS_LABEL_WIDE, drawAxisPill, placeAxisLabels, renderGrid, renderCandles, renderCrosshair, renderCrosshairAxisLabels, renderDrawingFeedback, renderLines, renderLineAxisLabels } from './rendering.js';
 import { renderIndicators, getBollingerPoints, renderBollingerFill, renderBollingerLines } from './indicators.js';
 import { renderPriceProfile, hitPriceProfile } from './profile.js';
 import { renderPriceBands, hitPriceBands } from './bands.js';
@@ -1349,10 +1349,11 @@ export class Chart {
 
     // Where the last price and the horizontal lines put their labels on the axis.
     getAxisLabelYs(chartHeight) {
-        const ys = this.getAxisLines(chartHeight).map(({ y }) => y);
         const last = this.dataManager.data[this.dataManager.data.length - 1];
-        if (last) ys.push(priceToY(last.close, chartHeight, this.view, this.options.scaleType));
-        return ys;
+        const lastY = priceToY(last.close, chartHeight, this.view, this.options.scaleType);
+        const size = this.isCompactViewport() ? AXIS_LABEL : AXIS_LABEL_WIDE;
+        this.axisLabelPositions = placeAxisLabels(this.getAxisLines(chartHeight), lastY, chartHeight, size);
+        return [...this.axisLabelPositions.values(), lastY];
     }
 
     // The horizontal lines, alarms included, that have a label on the axis now.
@@ -1574,8 +1575,10 @@ export class Chart {
             this.ctx.fillText(label, x, timeAxisCenterY);
         });
 
-        this.renderLastPriceMarker(chartWidth, chartHeight);
+        // The last price goes over the labels of lines and alarms: zoomed far out, two
+        // alarms close to it would otherwise hide it. Only the crosshair is above it.
         renderLineAxisLabels(this.ctx, this.lines, this, width, height, candleWidth, spacing);
+        this.renderLastPriceMarker(chartWidth, chartHeight);
         renderCrosshairAxisLabels(this.ctx, this.crosshair, this.showCrosshair, isDrawingTool, false, this.options, this.dataManager.data, this.view, width, height, candleWidth, spacing, this);
         this.updateOhlcInfo(isDrawingTool);
     }

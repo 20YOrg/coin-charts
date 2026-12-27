@@ -39,6 +39,36 @@ export const AXIS_LABEL_WIDE = {
     inset: 4,
 };
 
+// Where the labels on the price axis go, by line. The last price keeps its place;
+// the label of an alarm or a line that would overlap another moves away from it, just
+// far enough to clear. Higher prices go up and lower ones down, nearest first, so the
+// order still reads right. The line and its bell stay at the true price, so a label never strays far from
+// them; with no room left it stays put, under the last price.
+export function placeAxisLabels(axisLines, lastY, chartHeight, { height }) {
+    const step = height + 2;
+    const maxShift = step * 3;
+    const top = 1 + height / 2;
+    const bottom = chartHeight - 1 - height / 2;
+    const clamp = y => Math.max(top, Math.min(bottom, y));
+    const positions = new Map();
+    const taken = lastY >= 0 && lastY <= chartHeight ? [clamp(lastY)] : [];
+    [...axisLines]
+        .sort((a, b) => Math.abs(a.y - lastY) - Math.abs(b.y - lastY))
+        .forEach(({ line, y }) => {
+            const goesUp = y === lastY ? line.alarm?.direction === 'above' : y < lastY;
+            const home = clamp(y);
+            const isTaken = at => other => Math.abs(other - at) < step - 0.001;
+            let place = home;
+            for (let blocker = taken.find(isTaken(place)); blocker !== undefined; blocker = taken.find(isTaken(place))) {
+                place = goesUp ? blocker - step : blocker + step;
+            }
+            if (place < top || place > bottom || Math.abs(place - home) > maxShift) place = home;
+            positions.set(line, place);
+            taken.push(place);
+        });
+    return positions;
+}
+
 export function drawAxisPill(ctx, label, y, chartWidth, chartHeight, { fill, text, stroke = null, arrow = null, size = AXIS_LABEL }) {
     const { font, textX, arrowGap, arrowScale, height, radius, inset } = size;
     const top = Math.round(Math.max(1, Math.min(chartHeight - height - 1, y - height / 2)));
@@ -1080,7 +1110,8 @@ export function renderLineAxisLabels(ctx, lines, chart, width, height, candleWid
 
         if (line.type === 'horizontal') {
             const y = priceToY(line.point1.y, chartHeight, chart.view, chart.options.scaleType);
-            drawPriceAxisLabel(ctx, line.point1.y, y, chartWidth, chartHeight, chart, line.alarm || null);
+            if (y < 0 || y > chartHeight) return;
+            drawPriceAxisLabel(ctx, line.point1.y, chart.axisLabelPositions?.get(line) ?? y, chartWidth, chartHeight, chart, line.alarm || null);
         } else if (line.type === 'vertical') {
             const x = getDrawingPointX(chart, line.point1) * slotWidth + chart.view.offsetX;
             drawTimeAxisLabel(ctx, getDateForChartX(chart, x, slotWidth), x, chartWidth, chartHeight);
