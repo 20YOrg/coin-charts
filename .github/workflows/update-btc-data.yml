@@ -1,5 +1,10 @@
 name: Update BTC data
 
+# This only commits the data. The Coolify server deploys new commits on main
+# by itself (cron: /usr/local/bin/coin-charts-autodeploy.sh), because it
+# sometimes can't be reached from GitHub. If its deploys keep failing, it
+# starts server-autodeploy-alert.yml.
+
 on:
   schedule:
     # GitHub often starts scheduled runs hours late, and sometimes skips one.
@@ -32,11 +37,9 @@ jobs:
         run: npm run update:data
 
       - name: Commit updated data
-        id: commit-data
         run: |
           if git diff --quiet -- src/data/btc-usd.js; then
             echo "BTC-USD data is already up to date."
-            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -46,44 +49,3 @@ jobs:
           git commit -m "Update BTC-USD data"
           git pull --rebase
           git push
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Trigger Coolify redeploy
-        if: steps.commit-data.outputs.changed == 'true'
-        env:
-          DEPLOY_URL: ${{ secrets.COOLIFY_DEPLOY_WEBHOOK }}
-          API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
-        run: |
-          # Since 2026-12-13 the Coolify server sometimes can't be reached
-          # from GitHub runners for a few minutes. Keep trying for ~15 minutes
-          # (no connection or 5xx = try again). If it never answers, fail the
-          # run so GitHub emails about it.
-          attempts=10
-          for attempt in $(seq 1 "$attempts"); do
-            curl_exit=0
-            code=$(curl -sS \
-              -X POST \
-              --connect-timeout 15 \
-              --max-time 60 \
-              -o /tmp/deploy-body.txt \
-              -w '%{http_code}' \
-              -H "Authorization: Bearer $API_TOKEN" \
-              "$DEPLOY_URL") || curl_exit=$?
-
-            if [ "$code" != "000" ] && [ "$code" -lt 500 ]; then
-              break
-            fi
-            echo "Attempt $attempt/$attempts: no usable answer (HTTP $code, curl exit $curl_exit)"
-            if [ "$attempt" -lt "$attempts" ]; then sleep 90; fi
-          done
-
-          if [ "$code" = "000" ]; then
-            echo "::error title=Coolify unreachable::Could not connect to Coolify after $attempts attempts over ~15 minutes. Data was committed, but the Coolify site was not redeployed."
-            exit 1
-          fi
-
-          echo "Coolify responded with HTTP $code"
-          head -c 2000 /tmp/deploy-body.txt 2>/dev/null || true
-          echo
-
-          test "$code" -ge 200 && test "$code" -lt 300
